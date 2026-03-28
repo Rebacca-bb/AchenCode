@@ -1,0 +1,26 @@
+[project]
+name = "achencode"
+version = "0.1.0"
+description = "模块化 AI 编程代理 CLI 工具"
+requires-python = ">=3.10"
+dependencies = [
+    "openai>=1.0.0",
+    "pydantic>=1.10.0",
+    "python-dotenv>=1.0.0",
+    "rich>=13.0.0",
+]
+
+[project.scripts]
+achencode = "main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["core", "agents", "tools", "utils", "prompts", "."]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+]
