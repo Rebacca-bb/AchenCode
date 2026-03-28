@@ -9,7 +9,7 @@ from tools.builtin.bash import BashTool
 from tools.builtin.read_file import ReadFileTool
 from tools.builtin.write_file import WriteFileTool
 from tools.builtin.edit_file import EditFileTool
-from tools.builtin.subagent import SubagentTool
+from tools.builtin.task import TaskTool
 from tools.builtin.todo_manager import TodoManager
 from tools.builtin.todo_write import TodoWriteTool
 from core.context_engine.context_builder import ContextBuilder
@@ -65,7 +65,7 @@ class AchenCode(Agent):
         registry.register_tool(WriteFileTool(project_root=project_root))
         registry.register_tool(EditFileTool(project_root=project_root))
         registry.register_tool(TodoWriteTool(todo_manager=self.todo_manager))
-        registry.register_tool(SubagentTool(
+        registry.register_tool(TaskTool(
             project_root=project_root,
             llm=llm,
             parent_registry=registry,
