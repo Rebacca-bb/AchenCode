@@ -6,7 +6,7 @@
 - 未来：压缩、总结等高级功能
 """
 
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Callable
 from core.message import Message
 
 
@@ -21,9 +21,10 @@ class HistoryManager:
     4. 未来：压缩、总结
     """
 
-    def __init__(self):
+    def __init__(self, on_append: Optional[Callable[[Message], None]] = None):
         """初始化历史管理器"""
         self._messages: List[Message] = []
+        self._on_append = on_append
 
     def append_user(self, content: str, metadata: Optional[Dict] = None) -> Message:
         """
@@ -38,6 +39,8 @@ class HistoryManager:
         """
         msg = Message(content=content, role="user", metadata=metadata)
         self._messages.append(msg)
+        if self._on_append:
+            self._on_append(msg)
         return msg
 
     def append_assistant(
@@ -63,6 +66,8 @@ class HistoryManager:
 
         msg = Message(content=content, role="assistant", metadata=msg_metadata)
         self._messages.append(msg)
+        if self._on_append:
+            self._on_append(msg)
         return msg
 
     def append_tool(
@@ -87,6 +92,8 @@ class HistoryManager:
 
         msg = Message(content=content, role="tool", metadata=msg_metadata)
         self._messages.append(msg)
+        if self._on_append:
+            self._on_append(msg)
         return msg
 
     def to_messages(self) -> List[Dict[str, Any]]:

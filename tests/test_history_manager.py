@@ -143,3 +143,59 @@ def test_multiple_conversation_turns():
     assert len(messages) == 4
     assert messages[0]["content"] == "First"
     assert messages[2]["content"] == "Second"
+
+
+def test_on_append_called_on_user_message():
+    """on_append 在 append_user 时被调用"""
+    calls = []
+
+    def callback(msg):
+        calls.append(msg)
+
+    manager = HistoryManager(on_append=callback)
+    msg = manager.append_user("Hello")
+
+    assert len(calls) == 1
+    assert calls[0].content == "Hello"
+    assert calls[0].role == "user"
+
+
+def test_on_append_called_on_assistant_message():
+    """on_append 在 append_assistant 时被调用"""
+    calls = []
+
+    manager = HistoryManager(on_append=calls.append)
+    manager.append_assistant("Hi", tool_calls=[{"id": "call_1"}])
+
+    assert len(calls) == 1
+    assert calls[0].role == "assistant"
+
+
+def test_on_append_called_on_tool_message():
+    """on_append 在 append_tool 时被调用"""
+    calls = []
+
+    manager = HistoryManager(on_append=calls.append)
+    manager.append_tool(tool_call_id="call_1", content="Done")
+
+    assert len(calls) == 1
+    assert calls[0].role == "tool"
+
+
+def test_on_append_none_does_not_break():
+    """on_append=None 时不影响现有行为"""
+    manager = HistoryManager()
+    msg = manager.append_user("Hello")
+
+    assert msg.content == "Hello"
+    assert len(manager) == 1
+
+
+def test_existing_tests_still_pass_without_on_append():
+    """不传 on_append 时现有测试不受影响"""
+    manager = HistoryManager()
+    manager.append_user("Hello")
+    manager.append_assistant("Hi")
+
+    assert len(manager) == 2
+    assert manager.to_messages()[0]["content"] == "Hello"
