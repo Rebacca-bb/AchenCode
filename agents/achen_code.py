@@ -1,7 +1,7 @@
 """AchenCode - 主 Agent"""
 import json
 import logging
-from typing import Optional
+from typing import Optional, Callable
 from pathlib import Path
 from core.agent import Agent
 from tools.registry import ToolRegistry
@@ -10,8 +10,12 @@ from tools.builtin.read_file import ReadFileTool
 from tools.builtin.write_file import WriteFileTool
 from tools.builtin.edit_file import EditFileTool
 from tools.builtin.task import TaskTool
-from tools.builtin.todo_manager import TodoManager
 from tools.builtin.todo_write import TodoWriteTool
+from tools.builtin.skill import SkillTool
+from tools.builtin.list_files import ListFilesTool
+from tools.builtin.glob import GlobTool
+from tools.builtin.grep import GrepTool
+from core.skills.skill_loader import SkillLoader
 from core.context_engine.context_builder import ContextBuilder
 from core.context_engine.history_manager import HistoryManager
 from core.llm import HelloAgentsLLM
@@ -33,26 +37,31 @@ class AchenCode(Agent):
         llm: HelloAgentsLLM,
         project_root: Path,
         config: Optional[Config] = None,
-        system_prompt: Optional[str] = None
+        system_prompt: Optional[str] = None,
+        on_append: Optional[Callable] = None,
     ):
         super().__init__(name=name, llm=llm, system_prompt=system_prompt, config=config)
-        self.project_root = project_root
+        self.project_root = Path(project_root)
         self.max_steps = config.max_steps
 
-        # 1. 创建 TodoManager
-        self.todo_manager = TodoManager()
+        # 1. 创建 TodoWriteTool
+        self.todo_write = TodoWriteTool(project_root=self.project_root)
 
-        # 2. 初始化历史管理器
-        self.history_manager = HistoryManager()
+        # 2. 初始化 SkillLoader
+        self.skill_loader = SkillLoader(skills_dir=self.project_root / "skills")
 
-        # 3. 注册工具
+        # 3. 初始化历史管理器
+        self.history_manager = HistoryManager(on_append=on_append)
+
+        # 4. 注册工具
         self.tool_registry = self._register_builtin_tools(project_root, llm=self.llm)
 
-        # 4. 初始化上下文构建器
+        # 5. 初始化上下文构建器
         self.context_builder = ContextBuilder(
             tool_registry=self.tool_registry,
             project_root=str(project_root),
             system_prompt_override=system_prompt,
+            skills_prompt=self.skill_loader.get_skill_list_text(),
         )
 
         logger.info(f"AchenCode 初始化完成，项目根目录: {self.project_root}")
@@ -64,12 +73,19 @@ class AchenCode(Agent):
         registry.register_tool(ReadFileTool(project_root=project_root))
         registry.register_tool(WriteFileTool(project_root=project_root))
         registry.register_tool(EditFileTool(project_root=project_root))
-        registry.register_tool(TodoWriteTool(todo_manager=self.todo_manager))
+        registry.register_tool(self.todo_write)
         registry.register_tool(TaskTool(
             project_root=project_root,
             llm=llm,
             parent_registry=registry,
         ))
+        registry.register_tool(SkillTool(
+            project_root=project_root,
+            skill_loader=self.skill_loader,
+        ))
+        registry.register_tool(ListFilesTool(project_root=project_root))
+        registry.register_tool(GlobTool(project_root=project_root))
+        registry.register_tool(GrepTool(project_root=project_root))
 
         logger.info(f"已注册 {len(registry._tools)} 个内置工具")
         return registry
@@ -115,7 +131,7 @@ class AchenCode(Agent):
             logger.info(f"--- Step {step}/{self.max_steps} ---")
 
             # Nag 提醒：超过 3 步未更新 todo 且有待办时注入提醒
-            if self._steps_since_todo_update >= 3 and self.todo_manager.has_pending():
+            if self._steps_since_todo_update >= 3 and self.todo_write.has_pending():
                 self.history_manager.append_user(
                     "<todo_reminder>你有未完成的待办事项，请更新进度。</todo_reminder>"
                 )
@@ -128,8 +144,9 @@ class AchenCode(Agent):
             )
             # 调用 LLM
             raw_response = self.llm.invoke_raw(messages, tools=tools_schema, tool_choice="auto")
-            response_text = self._extract_content(raw_response) or ""
-            tool_calls = self._extract_tool_calls(raw_response)
+            message = raw_response.choices[0].message
+            response_text = message.content or ""
+            tool_calls = message.tool_calls or []
 
             logger.debug(f"LLM 响应: text={len(response_text)} chars, tool_calls={len(tool_calls)}")
 
@@ -137,25 +154,19 @@ class AchenCode(Agent):
             if tool_calls:
                 # 添加助手消息到历史（含 tool_calls）
                 self.history_manager.append_assistant(
-                    content=str(response_text),
+                    content=response_text,
                     tool_calls=tool_calls,
                     metadata={"step": step}
                 )
 
                 # 执行每个工具调用
                 for call in tool_calls:
-                    tool_name = call["name"]
-                    tool_call_id = call["id"]
-                    tool_input, parse_err = self._ensure_json_input(call.get("arguments"))
+                    fn = call.function
+                    tool_name = fn.name
+                    tool_call_id = call.id
+                    tool_input = json.loads(fn.arguments)
 
-                    if parse_err:
-                        observation = json.dumps({
-                            "status": "error",
-                            "error": {"code": "INVALID_PARAM", "message": f"Tool arguments parse error: {parse_err}"},
-                            "data": {},
-                        }, ensure_ascii=False)
-                    else:
-                        observation = self._execute_tool(tool_name, tool_input)
+                    observation = self._execute_tool(tool_name, tool_input)
 
                     self.history_manager.append_tool(
                         tool_call_id=tool_call_id,
@@ -178,60 +189,6 @@ class AchenCode(Agent):
 
         return "达到最大步数"
 
-    def _extract_content(self, raw_response) -> Optional[str]:
-        """从原始响应中提取文本内容"""
-        if hasattr(raw_response, "choices"):
-            content = raw_response.choices[0].message.content
-        elif isinstance(raw_response, dict) and raw_response.get("choices"):
-            content = raw_response["choices"][0]["message"].get("content")
-        else:
-            return None
-
-        if isinstance(content, list):
-            return "".join(part.get("text", "") for part in content if isinstance(part, dict))
-        return content
-
-    def _extract_tool_calls(self, raw_response) -> list:
-        """从原始响应中提取工具调用"""
-        def _get_attr(obj, key: str):
-            if obj is None:
-                return None
-            if isinstance(obj, dict):
-                return obj.get(key)
-            return getattr(obj, key, None)
-
-        choices = _get_attr(raw_response, "choices")
-        if not choices:
-            return []
-
-        choice = choices[0]
-        message = _get_attr(choice, "message")
-        if not message:
-            return []
-
-        tool_calls = _get_attr(message, "tool_calls") or []
-        calls = []
-        for call in tool_calls:
-            fn = _get_attr(call, "function") or {}
-            name = _get_attr(fn, "name") or _get_attr(call, "name")
-            arguments = _get_attr(fn, "arguments") or _get_attr(call, "arguments") or {}
-            call_id = _get_attr(call, "id")
-            calls.append({"id": call_id, "name": name, "arguments": arguments})
-        return calls
-
-    def _ensure_json_input(self, raw) -> tuple:
-        """确保输入是 JSON 格式"""
-        if raw is None:
-            return {}, None
-        if isinstance(raw, (dict, list)):
-            return raw, None
-        s = str(raw).strip()
-        if not s:
-            return {}, None
-        try:
-            return json.loads(s), None
-        except Exception as exc:
-            return None, str(exc)
 
     def _execute_tool(self, tool_name: str, tool_input: dict) -> str:
         """执行单个工具"""

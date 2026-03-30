@@ -22,6 +22,8 @@ from core.config import Config
 from core.llm import HelloAgentsLLM
 from core.exceptions import HelloAgentsException
 from agents.achen_code import AchenCode
+from datetime import datetime
+from session.transcript import TranscriptWriter
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -33,6 +35,13 @@ def print_banner():
     print("🤖 AchenCode - 交互式编程助手")
     print("="*60)
     print("\n输入你的任务，输入 'q' 或 'exit' 退出\n")
+
+
+def generate_session_id() -> str:
+    """生成 session ID：YYYYMMDD_HHMMSS_短hash"""
+    now = datetime.now()
+    hash_suffix = str(hash(now.microsecond))[-6:]
+    return now.strftime("%Y%m%d_%H%M%S") + f"_{hash_suffix}"
 
 
 def main():
@@ -48,6 +57,9 @@ def main():
     parser.add_argument("--api-key", default=None, help="API 密钥（覆盖 LLM_API_KEY）")
     parser.add_argument("--base-url", default=None, help="API 基础 URL（覆盖 LLM_BASE_URL）")
     parser.add_argument("--temperature", type=float, default=None, help="温度参数（覆盖 TEMPERATURE）")
+
+    # Session 配置
+    parser.add_argument("--session-id", default=None, help="恢复历史 session ID")
 
     args = parser.parse_args()
 
@@ -74,20 +86,29 @@ def main():
             sys.exit(1)
 
         # ========================================================================
-        # 3. 创建 Agent
+        # 3. 创建 TranscriptWriter（对话持久化）
         # ========================================================================
-            
+        sessions_dir = Path(PROJECT_ROOT) / "memory" / "session"
+        session_id = args.session_id or generate_session_id()
+        transcript_path = sessions_dir / session_id / "messages.jsonl"
+        transcript_writer = TranscriptWriter(file_path=transcript_path)
+        logger.info(f"Session: {session_id}, transcript: {transcript_path}")
+
+        # ========================================================================
+        # 4. 创建 Agent
+        # ========================================================================
         agent = AchenCode(
             name=args.name,
             llm=llm,
             config=config,
             project_root=PROJECT_ROOT,
-            system_prompt=args.system,  # 直接传递命令行参数，context_builder 会处理
+            system_prompt=args.system,
+            on_append=transcript_writer.append,
         )
         logger.info(f"Agent 初始化完成: {agent.name}")
 
         # ========================================================================
-        # 4. 交互式模式
+        # 5. 交互式模式
         # ========================================================================
         print_banner()
 
