@@ -12,3 +12,4 @@ build/
 uv.lock
 pyproject.toml.bak
 hello.py
+memory/session/
