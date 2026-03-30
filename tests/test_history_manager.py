@@ -199,3 +199,87 @@ def test_existing_tests_still_pass_without_on_append():
 
     assert len(manager) == 2
     assert manager.to_messages()[0]["content"] == "Hello"
+
+
+def test_micro_compact_replaces_old_tool_messages():
+    """micro_compact 将旧 tool 消息替换为占位符"""
+    manager = HistoryManager()
+    for i in range(5):
+        manager.append_assistant("思考中", tool_calls=[{"id": f"call_{i}", "name": "bash"}])
+        manager.append_tool(tool_call_id=f"call_{i}", content=f"输出内容_{i}", metadata={"tool_name": "bash"})
+
+    messages = manager.to_messages(compact_tool_keep=3)
+
+    tool_messages = [m for m in messages if m["role"] == "tool"]
+    assert len(tool_messages) == 5
+    assert "[Previous:" in tool_messages[0]["content"]
+    assert "[Previous:" in tool_messages[1]["content"]
+    assert tool_messages[2]["content"] == "输出内容_2"
+    assert tool_messages[3]["content"] == "输出内容_3"
+    assert tool_messages[4]["content"] == "输出内容_4"
+
+
+def test_micro_compact_keeps_all_when_under_limit():
+    """tool 消息数未超过保留数量时不做替换"""
+    manager = HistoryManager()
+    manager.append_assistant("思考中", tool_calls=[{"id": "call_1", "name": "bash"}])
+    manager.append_tool(tool_call_id="call_1", content="输出", metadata={"tool_name": "bash"})
+
+    messages = manager.to_messages(compact_tool_keep=3)
+
+    tool_messages = [m for m in messages if m["role"] == "tool"]
+    assert len(tool_messages) == 1
+    assert tool_messages[0]["content"] == "输出"
+
+
+def test_micro_compact_default_no_compact():
+    """不传 compact_tool_keep 时不做 micro-compact"""
+    manager = HistoryManager()
+    manager.append_assistant("思考中", tool_calls=[{"id": "call_1", "name": "bash"}])
+    manager.append_tool(tool_call_id="call_1", content="原始内容", metadata={"tool_name": "bash"})
+
+    messages = manager.to_messages()
+
+    tool_messages = [m for m in messages if m["role"] == "tool"]
+    assert tool_messages[0]["content"] == "原始内容"
+
+
+def test_estimate_tokens():
+    """estimate_tokens 粗略估算 token 数"""
+    manager = HistoryManager()
+    manager.append_user("Hello world")
+
+    tokens = manager.estimate_tokens()
+    assert tokens > 0
+    assert isinstance(tokens, int)
+
+
+def test_auto_compact_replaces_messages_with_summary():
+    """auto_compact 将消息替换为 summary + continuation"""
+    manager = HistoryManager()
+    manager.append_user("帮我写一个函数")
+    manager.append_assistant("好的，这是函数：")
+    manager.append_tool(tool_call_id="call_1", content="写入成功", metadata={"tool_name": "write_file"})
+
+    summary = "## 已完成工作\n- 写了一个函数"
+    result = manager.auto_compact(summary=summary)
+
+    assert result is True
+    messages = manager.get_messages()
+    assert len(messages) == 2
+    assert messages[0].role == "user"
+    assert messages[0].content.startswith("[对话已压缩]")
+    assert summary in messages[0].content
+    assert messages[1].role == "assistant"
+    assert "继续" in messages[1].content
+
+
+def test_auto_compact_preserves_on_append():
+    """auto_compact 后 on_append 仍然正常工作"""
+    calls = []
+    manager = HistoryManager(on_append=calls.append)
+    manager.append_user("test")
+
+    manager.auto_compact(summary="摘要")
+
+    assert len(calls) >= 3

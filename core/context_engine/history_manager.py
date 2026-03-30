@@ -1,9 +1,10 @@
-"""历史记录管理器 - 简化版
+"""历史记录管理器
 
 负责管理对话历史，支持：
 - 消息追加（user/assistant/tool）
 - 历史转换为 LLM messages 格式
-- 未来：压缩、总结等高级功能
+- micro-compact：压缩旧 tool 消息为占位符
+- auto-compact：用摘要替换全部消息
 """
 
 from typing import List, Dict, Any, Optional, Callable
@@ -12,13 +13,14 @@ from core.message import Message
 
 class HistoryManager:
     """
-    历史记录管理器（简化版）
+    历史记录管理器
 
     职责：
     1. 管理会话历史消息
     2. 提供添加/获取消息的接口
     3. 转换为 LLM messages 格式
-    4. 未来：压缩、总结
+    4. micro-compact：压缩旧 tool 消息为占位符（非破坏性）
+    5. auto-compact：用摘要替换全部消息
     """
 
     def __init__(self, on_append: Optional[Callable[[Message], None]] = None):
@@ -96,14 +98,76 @@ class HistoryManager:
             self._on_append(msg)
         return msg
 
-    def to_messages(self) -> List[Dict[str, Any]]:
+    def to_messages(self, compact_tool_keep: int = 0) -> List[Dict[str, Any]]:
         """
         转换为 LLM messages 格式
+
+        Args:
+            compact_tool_keep: micro-compact 保留最近 N 个 tool 消息的完整内容，
+                              0 表示不压缩（返回原始消息的副本）
 
         Returns:
             LLM API 可用的 messages 列表
         """
-        return [msg.to_dict() for msg in self._messages]
+        if compact_tool_keep <= 0:
+            return [msg.to_dict() for msg in self._messages]
+
+        # 收集所有 tool 消息的索引
+        tool_indices = [i for i, msg in enumerate(self._messages) if msg.role == "tool"]
+        if len(tool_indices) <= compact_tool_keep:
+            return [msg.to_dict() for msg in self._messages]
+
+        # 需要被压缩的 tool 消息索引（保留最近 N 个）
+        to_clear = set(tool_indices[:-compact_tool_keep])
+
+        messages = []
+        for i, msg in enumerate(self._messages):
+            d = msg.to_dict()
+            if i in to_clear and msg.role == "tool":
+                tool_name = (msg.metadata or {}).get("tool_name", "unknown")
+                d["content"] = f"[Previous: used {tool_name}]"
+            messages.append(d)
+
+        return messages
+
+    def estimate_tokens(self, pending_input: str = "") -> int:
+        """粗略估算当前历史 + 待输入的 token 数（~4 字符/token）"""
+        all_text = pending_input
+        for msg in self._messages:
+            all_text += msg.content
+        return len(all_text) // 4
+
+    def auto_compact(self, summary: str) -> bool:
+        """
+        执行 auto-compact：用 summary 替换所有消息
+
+        Args:
+            summary: 摘要文本
+
+        Returns:
+            True 表示压缩成功
+        """
+        if not summary:
+            return False
+
+        summary_msg = Message(
+            content=f"[对话已压缩]\n\n{summary}",
+            role="user",
+        )
+        continuation_msg = Message(
+            content="好的，我已了解上下文摘要，将继续工作。",
+            role="assistant",
+        )
+
+        self._messages.clear()
+        self._messages.append(summary_msg)
+        if self._on_append:
+            self._on_append(summary_msg)
+        self._messages.append(continuation_msg)
+        if self._on_append:
+            self._on_append(continuation_msg)
+
+        return True
 
     def get_messages(self) -> List[Message]:
         """获取原始消息列表"""
