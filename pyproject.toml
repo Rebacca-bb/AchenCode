@@ -5,6 +5,7 @@ description = "模块化 AI 编程代理 CLI 工具"
 requires-python = ">=3.10"
 dependencies = [
     "openai>=1.0.0",
+    "prompt-toolkit>=3.0.52",
     "pydantic>=1.10.0",
     "python-dotenv>=1.0.0",
     "rich>=13.0.0",

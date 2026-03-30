@@ -13,3 +13,4 @@ uv.lock
 pyproject.toml.bak
 hello.py
 memory/session/
+.chat_history

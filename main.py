@@ -1,6 +1,5 @@
-"""AchenCode CLI 入口
+"""AchenCode CLI 入口"""
 
-"""
 import argparse
 import logging
 import os
@@ -22,8 +21,22 @@ from core.config import Config
 from core.llm import HelloAgentsLLM
 from core.exceptions import HelloAgentsException
 from agents.achen_code import AchenCode
-from datetime import datetime
 from session.transcript import TranscriptWriter
+from datetime import datetime
+from prompt_toolkit import PromptSession
+from prompt_toolkit.history import FileHistory
+
+from cli.slash_commands import SlashContext, dispatch
+
+# 导入所有命令（触发 register）
+import cli.commands.help_cmd      # noqa: F401
+import cli.commands.status_cmd     # noqa: F401
+import cli.commands.skills_cmd     # noqa: F401
+import cli.commands.compact_cmd    # noqa: F401
+import cli.commands.rollback_cmd   # noqa: F401
+import cli.commands.resume_cmd     # noqa: F401
+import cli.commands.clear_cmd      # noqa: F401
+import cli.commands.quit_cmd       # noqa: F401
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -34,7 +47,7 @@ def print_banner():
     print("\n" + "="*60)
     print("🤖 AchenCode - 交互式编程助手")
     print("="*60)
-    print("\n输入你的任务，输入 'q' 或 'exit' 退出\n")
+    print("\n输入你的任务，输入 /help 查看命令\n")
 
 
 def generate_session_id() -> str:
@@ -58,20 +71,13 @@ def main():
     parser.add_argument("--base-url", default=None, help="API 基础 URL（覆盖 LLM_BASE_URL）")
     parser.add_argument("--temperature", type=float, default=None, help="温度参数（覆盖 TEMPERATURE）")
 
-    # Session 配置
-    parser.add_argument("--session-id", default=None, help="恢复历史 session ID")
-
     args = parser.parse_args()
 
     try:
-        # ========================================================================
         # 1. 加载配置
-        # ========================================================================
         config = Config.from_env()
 
-        # ========================================================================
-        # 2. 初始化 LLM（支持参数覆盖）
-        # ========================================================================
+        # 2. 初始化 LLM
         try:
             llm = HelloAgentsLLM(
                 model=args.model,
@@ -85,18 +91,14 @@ def main():
             logger.error(f"LLM 初始化失败: {e}")
             sys.exit(1)
 
-        # ========================================================================
-        # 3. 创建 TranscriptWriter（对话持久化）
-        # ========================================================================
+        # 3. 创建 TranscriptWriter
         sessions_dir = Path(PROJECT_ROOT) / "memory" / "session"
-        session_id = args.session_id or generate_session_id()
+        session_id = generate_session_id()
         transcript_path = sessions_dir / session_id / "messages.jsonl"
         transcript_writer = TranscriptWriter(file_path=transcript_path)
         logger.info(f"Session: {session_id}, transcript: {transcript_path}")
 
-        # ========================================================================
         # 4. 创建 Agent
-        # ========================================================================
         agent = AchenCode(
             name=args.name,
             llm=llm,
@@ -107,27 +109,37 @@ def main():
         )
         logger.info(f"Agent 初始化完成: {agent.name}")
 
-        # ========================================================================
-        # 5. 交互式模式
-        # ========================================================================
+        # 5. 创建 SlashContext 和 PromptSession
+        slash_ctx = SlashContext(
+            agent=agent,
+            config=config,
+            session_id=session_id,
+            transcript_writer=transcript_writer,
+            sessions_dir=sessions_dir,
+        )
+
+        prompt_session = PromptSession(
+            history=FileHistory(str(Path(PROJECT_ROOT) / ".chat_history"))
+        )
+
+        # 6. 交互式模式
         print_banner()
 
         while True:
             try:
-                user_input = input(">>> ").strip()
+                user_input = prompt_session.prompt(">>> ").strip()
 
                 if not user_input:
                     continue
 
-                if user_input.lower() in ['q', 'exit', 'quit']:
-                    print("\n👋 再见！\n")
-                    break
+                # Slash 命令分派
+                if dispatch(user_input, slash_ctx):
+                    continue
 
-                # 执行任务
+                # 执行 Agent 任务
                 logger.info(f"用户输入: {user_input[:60]}...")
                 result = agent.run(user_input)
 
-                # 显示结果
                 print(f"\n{'='*60}")
                 print("✅ 完成")
                 print(f"{'='*60}")
