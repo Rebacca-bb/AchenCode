@@ -6,28 +6,52 @@
 
 ## 命令列表
 
-| 命令 | 参数 | 行为 | 依赖 |
-|------|------|------|------|
-| `/help` | 无 | 打印所有命令名 + 描述 | `get_all()` |
-| `/status` | 无 | 打印 provider/model、session_id、token 估算、消息数 | `config`, `history_manager` |
-| `/skills` | 无 | 列出所有可用技能名 + 描述 | `skill_loader` |
-| `/compact` | 无 | 手动触发上下文压缩，打印结果 | `agent.manual_compact()` |
-| `/rollback` | 无 | 显示当前段 transcript 消息，选择行号回退 | transcript 文件, `history_manager` |
-| `/clear` | 无 | 清空 HistoryManager，在 transcript 追加 `[clear]` 标记 | `history_manager` |
-| `/quit` | 无 | 退出 REPL | 无 |
+| 命令 | 参数 | 行为 |
+|------|------|------|
+| `/help` | 无 | 打印所有命令名 + 描述 |
+| `/status` | 无 | 打印 provider/model、session_id、token 估算、消息数 |
+| `/skills` | 无 | 列出所有可用技能名 + 描述 |
+| `/compact` | 无 | 手动触发上下文压缩，打印结果 |
+| `/rollback` | 无 | 显示当前 session 消息，选择回退点，创建新 session |
+| `/resume <id>` | session_id | 加载历史 session，继续对话 |
+| `/clear` | 无 | 清空上下文，创建新 session |
+| `/quit` | 无 | 退出 REPL |
+
+## Session 生命周期
+
+每个 session 对应一个 `memory/session/{id}/messages.jsonl` 文件。
+
+```
+启动程序 → 自动创建 session
+/rollback → 创建新 session（携带部分历史）
+/clear   → 创建新 session（空上下文）
+/resume <id> → 切换到已有 session（追加写入）
+/quit    → 结束
+```
+
+磁盘上的 session 文件始终保留，不会被修改或删除：
+
+```
+memory/session/
+  20260330_120000_123456/messages.jsonl    ← 原始对话
+  20260330_121500_234567/messages.jsonl    ← rollback 或 clear 后的新段
+  20260330_123000_345678/messages.jsonl    ← 再次 rollback/clear/resume
+```
+
+每个 JSONL 文件是干净的、连续的对话记录，不需要任何标记。
 
 ## 架构
 
 ### SlashContext
 
-命令的运行上下文，包含命令执行所需的全部依赖：
+命令的运行上下文，包含命令执行所需的全部依赖。`SlashContext` 需要支持 session 切换（`/rollback`、`/clear`、`/resume` 都会改变 session），因此使用可变对象：
 
 ```python
-class SlashContext(NamedTuple):
+class SlashContext:
     agent: AchenCode
     config: Config
-    session_id: str
-    transcript_path: Path
+    session_id: str               # 可变，session 切换时更新
+    transcript_writer: TranscriptWriter  # 可变，session 切换时替换
 ```
 
 ### 注册表
@@ -38,7 +62,7 @@ class SlashContext(NamedTuple):
 - `dispatch(input, context) -> bool` — 分派命令，返回 True 表示已处理
 - `get_all() -> List[SlashEntry]` — 获取所有已注册命令
 
-每个命令是一个 `SlashHandler` 函数，签名 `(context: SlashContext) -> None`。
+每个命令是一个 `SlashHandler` 函数，签名 `(context: SlashContext, args: str) -> None`。
 
 ### main.py 集成
 
@@ -65,6 +89,7 @@ cli/
     skills_cmd.py
     compact_cmd.py
     rollback_cmd.py
+    resume_cmd.py
     clear_cmd.py
     quit_cmd.py
 ```
@@ -106,12 +131,13 @@ def manual_compact(self) -> bool:
 
 ### /rollback
 
-**规则**：
-1. 读取当前 session 的 `messages.jsonl`
-2. 找到最后一个 `[clear]` 标记的位置
-3. 显示该标记之后的所有消息（时间戳 + 角色 + 内容摘要）
-4. 用户输入行号，重建 HistoryManager 到该位置
-5. 如果没有 `[clear]` 标记，显示全部消息
+**流程**：
+1. 读取当前 session 的 `messages.jsonl` 全部内容
+2. 显示消息列表（时间戳 + 角色 + 内容摘要），用户选择行号
+3. 生成新 session ID
+4. 创建新 TranscriptWriter
+5. 用选中行之前的消息重建 HistoryManager
+6. 更新 `context.session_id` 和 `context.transcript_writer`
 
 **消息显示格式**：
 ```
@@ -119,39 +145,75 @@ def manual_compact(self) -> bool:
   2. [assistant]  10:30:18  好的，我来查看...
   3. [tool]       10:30:20  bash: ls -la ...
   ...
+输入行号回退（0 取消）:
 ```
 
 **重建逻辑**：
-1. `history_manager.clear()`
-2. 从 JSONL 按顺序读取到选中的行
-3. 根据每行的 `role` 调用 `append_user` / `append_assistant` / `append_tool`
-4. 注意：rebuild 时不触发 `on_append`（避免重复写入 transcript）
+1. 从 JSONL 按顺序读取到选中的行，构建 Message 对象列表
+2. 调用 `history_manager.rebuild(messages)` 批量设置且不触发 `on_append`
 
-需要 `HistoryManager` 新增一个方法来支持不带 `on_append` 的重建，或者在 rebuild 时临时关闭回调。设计上可以通过 `HistoryManager.clear()` 的参数控制：
+### /resume <session_id>
 
-```python
-def clear(self, fire_on_append: bool = True) -> None:
-    self._messages.clear()
-    if fire_on_append:
-        self._on_append = on_append  # 保留原回调
-```
+**流程**：
+1. 验证 session_id 对应的 JSONL 文件存在
+2. 读取全部内容，构建 Message 对象列表
+3. 用 `history_manager.rebuild(messages)` 重建
+4. 更新 `context.session_id`
+5. 创建指向原 JSONL 文件的 TranscriptWriter（追加写入）
+6. 更新 `context.transcript_writer`
 
-更简单的做法：新增 `rebuild(messages)` 方法，批量设置消息列表且不触发回调。
+验证失败（session 不存在）时打印错误信息，不做任何切换。
 
 ### /clear
 
-1. 在 transcript 中追加一条 `[clear]` 标记消息
-2. 调用 `context.agent.history_manager.clear()` 清空内存
-3. 打印"会话已清空"
-
-标记格式：JSONL 中写入 `{"role": "system", "content": "[clear]", "timestamp": "..."}`
+**流程**：
+1. 生成新 session ID
+2. 创建新 TranscriptWriter
+3. 调用 `history_manager.clear()` 清空内存
+4. 更新 `context.session_id` 和 `context.transcript_writer`
+5. 打印"会话已清空"
 
 ### /quit
 
-调用 `sys.exit(0)` 或设置循环退出标志。
+设置退出标志，REPL 循环结束。
 
 ## 后端改动
 
-唯一需要改动的后端文件是 `agents/achen_code.py`，新增 `manual_compact()` 方法（3 行代码）。其他所有后端逻辑不变。
+| 文件 | 改动 |
+|------|------|
+| `agents/achen_code.py` | 新增 `manual_compact()` 方法 |
+| `core/context_engine/history_manager.py` | 新增 `rebuild()` 方法 |
 
-`HistoryManager` 可能需要新增 `rebuild()` 方法来支持 `/rollback`，但这取决于实现方式——如果 rebuild 时可以临时禁用 `on_append`，也可以不改 HistoryManager。
+**`rebuild()` 设计**：
+```python
+def rebuild(self, messages: List[Message]) -> None:
+    """批量重建消息列表（不触发 on_append，用于 /rollback 和 /resume）"""
+    self._messages.clear()
+    self._messages.extend(messages)
+```
+
+其他后端文件（`core/`、`tools/`、`session/`）不变。
+
+## Session 切换的 TranscriptWriter 更新
+
+`/rollback`、`/clear`、`/resume` 都会改变当前 session。main.py 需要支持 `SlashContext` 修改 `transcript_writer` 后，后续的 `on_append` 回调指向新的 writer。
+
+实现方式：`HistoryManager._on_append` 是一个回调函数，指向 `transcript_writer.append`。session 切换时需要同时更新 `HistoryManager._on_append`。
+
+因此 `AchenCode` 需要暴露一个方法来更新 on_append 回调：
+
+```python
+def set_on_append(self, callback: Optional[Callable]) -> None:
+    """更新 HistoryManager 的 on_append 回调（session 切换时使用）"""
+    self.history_manager._on_append = callback
+```
+
+或者在 `HistoryManager` 上直接暴露：
+
+```python
+def set_on_append(self, callback: Optional[Callable[[Message], None]]) -> None:
+    """更新 on_append 回调"""
+    self._on_append = callback
+```
+
+选择后者更简单——命令通过 `context.agent.history_manager.set_on_append(new_writer.append)` 更新。
