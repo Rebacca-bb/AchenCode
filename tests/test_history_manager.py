@@ -2,6 +2,7 @@
 
 import pytest
 from core.context_engine.history_manager import HistoryManager
+from core.message import Message
 
 
 def test_history_manager_init():
@@ -283,3 +284,40 @@ def test_auto_compact_preserves_on_append():
     manager.auto_compact(summary="摘要")
 
     assert len(calls) >= 3
+
+
+def test_rebuild_replaces_messages_without_callback():
+    """rebuild 批量替换消息且不触发 on_append"""
+    calls = []
+    manager = HistoryManager(on_append=calls.append)
+    manager.append_user("old message")
+
+    new_msgs = [Message(content="new1", role="user"), Message(content="new2", role="assistant")]
+    manager.rebuild(new_msgs)
+
+    assert len(manager) == 2
+    assert manager.get_messages()[0].content == "new1"
+    assert len(calls) == 1  # only the original append, rebuild doesn't trigger
+
+
+def test_set_on_append_updates_callback():
+    """set_on_append 更新回调函数"""
+    calls_old = []
+    calls_new = []
+    manager = HistoryManager(on_append=calls_old.append)
+
+    manager.set_on_append(calls_new.append)
+    manager.append_user("test")
+
+    assert len(calls_old) == 0
+    assert len(calls_new) == 1
+
+
+def test_rebuild_with_empty_list():
+    """rebuild 空列表清空消息"""
+    manager = HistoryManager()
+    manager.append_user("test")
+    manager.append_assistant("response")
+
+    manager.rebuild([])
+    assert len(manager) == 0

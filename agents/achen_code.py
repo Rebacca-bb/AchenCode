@@ -71,6 +71,15 @@ class AchenCode(Agent):
 
         logger.info(f"AchenCode 初始化完成，项目根目录: {self.project_root}")
 
+    def manual_compact(self) -> bool:
+        """手动触发上下文压缩（/compact 命令用）"""
+        history_dicts = self.history_manager.to_messages()
+        summary = self.summary_compressor.compress(history_dicts)
+        if summary:
+            self.history_manager.auto_compact(summary=summary)
+            return True
+        return False
+
     def _register_builtin_tools(self, project_root: Path, llm: HelloAgentsLLM) -> ToolRegistry:
         """注册内置工具"""
         registry = ToolRegistry()

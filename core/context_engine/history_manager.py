@@ -177,6 +177,25 @@ class HistoryManager:
         """清空历史记录"""
         self._messages.clear()
 
+    def rebuild(self, messages: List[Message]) -> None:
+        """
+        批量替换消息（不触发 on_append）
+
+        Args:
+            messages: 新的消息列表
+        """
+        self._messages.clear()
+        self._messages.extend(messages)
+
+    def set_on_append(self, callback: Optional[Callable[[Message], None]]) -> None:
+        """
+        更新 on_append 回调
+
+        Args:
+            callback: 新的回调函数，None 表示取消回调
+        """
+        self._on_append = callback
+
     def __len__(self) -> int:
         """获取消息数量"""
         return len(self._messages)
