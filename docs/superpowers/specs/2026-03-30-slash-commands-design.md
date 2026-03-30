@@ -13,7 +13,7 @@
 | `/skills` | 无 | 列出所有可用技能名 + 描述 |
 | `/compact` | 无 | 手动触发上下文压缩，打印结果 |
 | `/rollback` | 无 | 显示当前 session 消息，选择回退点，创建新 session |
-| `/resume <id>` | session_id | 加载历史 session，继续对话 |
+| `/resume <id>` | 无 | 显示历史 session 列表，交互选择，加载继续对话 |
 | `/clear` | 无 | 清空上下文，创建新 session |
 | `/quit` | 无 | 退出 REPL |
 
@@ -152,17 +152,27 @@ def manual_compact(self) -> bool:
 1. 从 JSONL 按顺序读取到选中的行，构建 Message 对象列表
 2. 调用 `history_manager.rebuild(messages)` 批量设置且不触发 `on_append`
 
-### /resume <session_id>
+### /resume（无参数）
 
 **流程**：
-1. 验证 session_id 对应的 JSONL 文件存在
-2. 读取全部内容，构建 Message 对象列表
-3. 用 `history_manager.rebuild(messages)` 重建
-4. 更新 `context.session_id`
-5. 创建指向原 JSONL 文件的 TranscriptWriter（追加写入）
-6. 更新 `context.transcript_writer`
+1. 扫描 `memory/session/` 下所有 session 目录
+2. 读取每个 session 的 `messages.jsonl` 最后一条消息作为预览
+3. 用 `prompt_toolkit` 显示交互式选择列表（上下箭头移动，回车确认）
+4. 用户选择后，读取该 session 的全部内容，构建 Message 对象列表
+5. 用 `history_manager.rebuild(messages)` 重建
+6. 更新 `context.session_id`
+7. 创建指向原 JSONL 文件的 TranscriptWriter（追加写入）
+8. 更新 `context.transcript_writer` 和 `history_manager._on_append`
 
-验证失败（session 不存在）时打印错误信息，不做任何切换。
+**显示格式**：
+```
+选择要恢复的 session:
+> 20260330_120000_123456  (20条消息)  最后: 帮我查看项目结构
+  20260330_121500_234567  (5条消息)   最后: 会话已清空
+  20260330_123000_345678  (12条消息)  最后: 读取 core/config.py
+```
+
+如果只有一个 session 或没有历史 session，打印提示信息。
 
 ### /clear
 
