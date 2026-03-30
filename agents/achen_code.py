@@ -18,6 +18,7 @@ from tools.builtin.grep import GrepTool
 from core.skills.skill_loader import SkillLoader
 from core.context_engine.context_builder import ContextBuilder
 from core.context_engine.history_manager import HistoryManager
+from core.context_engine.summary_compressor import SummaryCompressor
 from core.llm import HelloAgentsLLM
 from core.config import Config
 
@@ -52,6 +53,10 @@ class AchenCode(Agent):
 
         # 3. 初始化历史管理器
         self.history_manager = HistoryManager(on_append=on_append)
+
+        # 3.5 初始化摘要生成器（上下文压缩用）
+        self.summary_compressor = SummaryCompressor(llm=self.llm, config=config)
+        self._compact_tool_keep = 3  # micro-compact 保留最近 3 个 tool 消息
 
         # 4. 注册工具
         self.tool_registry = self._register_builtin_tools(project_root, llm=self.llm)
@@ -138,9 +143,9 @@ class AchenCode(Agent):
                 self._steps_since_todo_update = 0
                 logger.info("注入 todo nag 提醒")
 
-            # 构建 messages 列表
+            # 构建 messages 列表（micro-compact：压缩旧 tool 消息）
             messages = self.context_builder.build_messages(
-                self.history_manager.to_messages()
+                self.history_manager.to_messages(compact_tool_keep=self._compact_tool_keep)
             )
             # 调用 LLM
             raw_response = self.llm.invoke_raw(messages, tools=tools_schema, tool_choice="auto")
@@ -149,6 +154,19 @@ class AchenCode(Agent):
             tool_calls = message.tool_calls or []
 
             logger.debug(f"LLM 响应: text={len(response_text)} chars, tool_calls={len(tool_calls)}")
+
+            # Auto-compact：token 超阈值时触发压缩
+            estimated = self.history_manager.estimate_tokens()
+            threshold = int(self.config.context_window * self.config.compression_threshold)
+            if estimated >= threshold and len(self.history_manager) >= 3:
+                logger.info(f"auto-compact 触发 (tokens≈{estimated} >= {threshold})，生成摘要...")
+                history_dicts = self.history_manager.to_messages()
+                summary = self.summary_compressor.compress(history_dicts)
+                if summary:
+                    self.history_manager.auto_compact(summary=summary)
+                    logger.info("auto-compact 完成，历史已替换为摘要")
+                else:
+                    logger.warning("auto-compact 摘要生成失败，跳过压缩")
 
             # 有工具调用：执行工具
             if tool_calls:
