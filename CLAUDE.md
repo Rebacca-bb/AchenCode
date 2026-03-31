@@ -73,7 +73,7 @@ main.py                          # CLI entry point, RichAchenCode subclass, inli
        ├─ core/exceptions.py      # Exception hierarchy (HelloAgentsException → LLM/Config/Tool/Agent)
        ├─ core/env.py             # load_env() / getenv() helpers
        ├─ core/context_engine/
-       │    ├─ context_builder.py    # Assembles messages: system + tool descriptions + history
+       │    ├─ context_builder.py    # Assembles messages: system + CODE_LAW (L2) + tool descriptions + history
        │    ├─ history_manager.py    # Message list, micro-compact view, auto-compact, on_append callback
        │    └─ summary_compressor.py # LLM-based conversation summarization with timeout
        ├─ core/skills/
@@ -102,12 +102,13 @@ main.py                          # CLI entry point, RichAchenCode subclass, inli
 - **Exception hierarchy**: `core/exceptions.py` defines `HelloAgentsException` (base) with 4 subclasses: `LLMException`, `ConfigException`, `ToolException`, `AgentException`.
 - **Subagent system**: `TaskTool` spawns isolated subagents with fresh message lists. Four types (general/explore/summary/plan) share a unified tool set: `list_files`, `glob`, `grep`, `read_file`, `bash`. Subagents cannot write files, use skills, nest tasks, or track todos.
 - **Skill system (two-layer)**: `SkillLoader` scans `skills/*/**/SKILL.md`. Layer 1: skill name+description list injected into `load_skill` tool description (via `{{available_skills}}` placeholder in `skill_prompt.py`) so LLM knows what's available. Layer 2: `SkillTool` loads full skill body on demand, appends arguments to body end as `ARGUMENTS: xxx`, wraps in XML tags. ContextBuilder receives a plain `skills_prompt: str` string (decoupled from SkillLoader).
+- **CODE_LAW (L2 injection)**: `ContextBuilder._load_code_law()` loads `{project_root}/CODE_LAW.md` with mtime-based caching. Injected as a `system` message between L1 (system prompt) and L3 (history). Not stored in HistoryManager — loaded fresh from disk each `build_messages()` call. Generated via `/init` slash command which reuses the ReAct loop.
 - **Tool registration**: Tools are registered in `AchenCode._register_builtin_tools()` which creates a `ToolRegistry`. `registry.get_openai_tools()` produces the schema list for LLM function calling.
 - **Prompt system**: Prompts live in `prompts/agents_prompts/` and `prompts/tools_prompts/` as Python string constants, loaded by `ContextBuilder`.
 - **LLM providers**: `HelloAgentsLLM` auto-detects provider from env vars or API key format. Supports zhipu, deepseek, openai, qwen, kimi, ollama, vllm, siliconflow, and others. Provider-specific compatibility handled in `_apply_provider_compat()`.
 - **Context compression (two-layer)**: **Micro-compact** is a non-destructive view — `to_messages(compact_tool_keep=N)` returns old tool message contents replaced by `[Previous: used {tool_name}]` placeholders without mutating `_messages`. **Auto-compact** triggers when `estimate_tokens()` exceeds `context_window * compression_threshold`; `SummaryCompressor` calls LLM via `ThreadPoolExecutor` with configurable timeout to produce a summary, then `auto_compact()` replaces all history with a summary+continuation message pair.
 - **Conversation persistence**: `main.py` creates a `TranscriptWriter` that appends every message to `memory/session/{id}/messages.jsonl` via `on_append` callback. This is application-layer concern (not agent core). Transcript survives auto-compact since micro-compact is non-destructive. `TranscriptReader` reads JSONL back for session resume via `/resume` command. SDK objects (pydantic models from tool_calls) are serialized via `_safe_serialize()` which calls `model_dump()` / `dict()` / `vars()` as fallback. `Message.to_dict()` flattens `metadata["tool_call_id"]` and `metadata["tool_calls"]` to top-level JSONL fields; `read_messages()` reconstructs them back into `metadata`.
-- **Slash commands**: Implemented as inline `if/elif` in `main.py`'s while loop (MyCodeAgent pattern). Commands: help, status, skills, compact, clear, rollback, resume, quit. Session switching uses `cli/session_utils.py` helpers.
+- **Slash commands**: Implemented as inline `if/elif` in `main.py`'s while loop (MyCodeAgent pattern). Commands: help, init, status, skills, compact, clear, rollback, resume, quit. Session switching uses `cli/session_utils.py` helpers.
 
 ### Adding a New Tool
 
@@ -137,15 +138,16 @@ main.py                          # CLI entry point, RichAchenCode subclass, inli
 All config via `.env` file or environment variables:
 - `LLM_PROVIDER` / `LLM_MODEL_ID` / `LLM_API_KEY` / `LLM_BASE_URL` — LLM connection
 - `MAX_TOKENS` — max tokens per LLM response (default: None, uses model default)
-- `LIGHT_LLM_PROVIDER` / `LIGHT_LLM_MODEL_ID` — lightweight model for subagents
+- `LIGHT_LLM_PROVIDER` / `LIGHT_LLM_MODEL_ID` / `LIGHT_LLM_API_KEY` / `LIGHT_LLM_BASE_URL` — lightweight model for subagents (defined in `.env`, not yet wired in `config.py`)
 - `MAX_STEPS` (default: 50) — ReAct loop limit
 - `TEMPERATURE` (default: 0.7)
 - `DEBUG` / `LOG_LEVEL` — debug mode and logging level
 - `SHOW_REACT_STEPS` / `SHOW_PROGRESS` (default: true) — UI display toggles
-- `CONTEXT_WINDOW` (code default: 128000, .env overrides) — LLM context window size
+- `CONTEXT_WINDOW` (class default: 202000, env fallback: 128000) — LLM context window size
 - `COMPRESSION_THRESHOLD` (default: 0.8) — auto-compact trigger ratio
 - `MIN_RETAIN_ROUNDS` (default: 10) — minimum rounds to retain after compression
 - `SUMMARY_TIMEOUT` (default: 120) — summarization timeout in seconds
+- `ENABLE_AGENT_TEAMS` (default: false), `AGENT_TEAMS_STORE_DIR`, `AGENT_TASKS_STORE_DIR` — reserved for future agent teams feature (see `core/team_engine/`)
 
 ## Conventions
 
