@@ -2,7 +2,7 @@
 
 负责构建 LLM 的 messages 列表，包括：
 - L1: 系统提示词 + 工具描述
-- L2: 项目规则（CODE_LAW.md）- 未来
+- L2: 项目规则（CODE_LAW.md）
 - L3: 对话历史
 - L4: 当前用户输入
 """
@@ -45,6 +45,8 @@ class ContextBuilder:
         self.project_root = Path(project_root)
         self.system_prompt_override = system_prompt_override
         self.skills_prompt = skills_prompt
+        self._cached_code_law: str = ""
+        self._cached_code_law_mtime: float = 0.0
 
     def build_messages(self, history_messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """
@@ -62,6 +64,14 @@ class ContextBuilder:
         system_message = self._build_system_message()
         if system_message:
             messages.append(system_message)
+
+        # L2: 项目规则 (CODE_LAW.md)
+        code_law = self._load_code_law()
+        if code_law:
+            messages.append({
+                "role": "system",
+                "content": f"# 项目规则 (CODE_LAW)\n{code_law}",
+            })
 
         # L3/L4: 历史消息（包含对话历史和当前用户输入）
         messages.extend(history_messages)
@@ -147,3 +157,21 @@ class ContextBuilder:
         data = runpy.run_path(str(prompt_path))
         prompt = data.get("system_prompt", "")
         return prompt if isinstance(prompt, str) else ""
+
+    def _load_code_law(self) -> str:
+        """加载 CODE_LAW.md（带 mtime 缓存）"""
+        code_law_path = self.project_root / "CODE_LAW.md"
+        if not code_law_path.exists():
+            return ""
+        try:
+            mtime = code_law_path.stat().st_mtime
+        except OSError:
+            return ""
+        if self._cached_code_law_mtime == mtime and self._cached_code_law:
+            return self._cached_code_law
+        try:
+            self._cached_code_law = code_law_path.read_text(encoding="utf-8")
+        except OSError:
+            self._cached_code_law = ""
+        self._cached_code_law_mtime = mtime
+        return self._cached_code_law

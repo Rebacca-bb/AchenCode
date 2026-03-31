@@ -1,116 +1,179 @@
-# Python 冒泡排序算法实现
+# AchenCode: AI 编码代理 CLI 工具
 
-本仓库提供了完整的冒泡排序算法实现，包含基础版本和多个优化版本。
+![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg) ![License MIT](https://img.shields.io/badge/license-MIT-green.svg)
 
-## 文件说明
+**AchenCode** 是一个基于 ReAct（Reason + Act）模式的智能编码代理 CLI 工具，能够通过与多个 LLM 提供商集成，实现自主的代码理解、分析和执行能力。适合学习 AI Agent 架构、LLM 工程和高级编程教学。
 
-1. **bubble_sort.py** - 完整的冒泡排序实现，包含：
-   - 基础冒泡排序
-   - 优化版冒泡排序（添加标志位）
-   - 进一步优化的冒泡排序（记录最后交换位置）
-   - 降序排列版本
-   - 完整的测试用例
-   - 使用示例
+## ✨ 核心特性
 
-2. **simple_bubble_sort.py** - 简洁版实现，适合快速使用
+### 🧠 ReAct 智能代理引擎
+- **思考-行动-观察循环**：基于 ReAct 模式实现的完整推理链
+- **多步骤推理**：支持长链推理，最多 50 步交互式任务分解
+- **动态工具调用**：通过 OpenAI Function Calling 标准与 10+ 内置工具进行交互
 
-## 算法实现
+### 🔗 多 LLM 提供商支持
+- **广泛兼容性**：支持 OpenAI、Zhipu、DeepSeek、Qwen、Kimi、Ollama 等 10+ 提供商
+- **智能自适应**：自动检测 API 密钥格式并应用提供商特定的兼容性处理
+- **灵活配置**：主轻 LLM 二层架构，轻量级 LLM 用于 Subagent 任务委托
 
-### 基础冒泡排序
-```python
-def bubble_sort(arr):
-    n = len(arr)
-    for i in range(n):
-        for j in range(0, n - i - 1):
-            if arr[j] > arr[j + 1]:
-                arr[j], arr[j + 1] = arr[j + 1], arr[j]
-    return arr
-```
+### 💾 智能上下文管理
+- **双层压缩机制**：
+  - **微压缩**：非破坏性视图，保留最近 3 条工具消息
+  - **自动压缩**：当上下文超过阈值时，LLM 生成摘要并替换历史
+- **会话持久化**：全量对话以 JSONL 格式保存，支持会话恢复与重放
 
-### 优化版冒泡排序
-```python
-def bubble_sort_optimized(arr):
-    n = len(arr)
-    for i in range(n):
-        swapped = False
-        for j in range(0, n - i - 1):
-            if arr[j] > arr[j + 1]:
-                arr[j], arr[j + 1] = arr[j + 1], arr[j]
-                swapped = True
-        if not swapped:
-            break
-    return arr
-```
+### 🛠 完整工具系统
+- **10 个内置工具**：文件读写、编辑、目录浏览、内容搜索、Shell 执行、任务委托等
+- **可扩展设计**：支持自定义工具插件，通过继承 `Tool` 基类实现
+- **智能结果格式化**：工具结果自动提取摘要，保障上下文高效利用
 
-## 使用示例
+### 🎯 高级功能
+- **Subagent 系统**：支持 4 种类型的任务委托（通用、探索、总结、规划），独立上下文隔离
+- **Skill 系统**：两层 Skill 加载机制，LLM 可按需加载专业领域知识
+- **CODE_LAW 项目规则**：通过 `/init` 自动生成项目规则文件，注入上下文指导 Agent 遵循项目规范
+- **交互式 CLI**：基于 Rich 框架的美观终端 UI（Gruvbox Dark 主题），实时显示 ReAct 步骤
 
-### 基础使用
-```python
-from bubble_sort import bubble_sort
+## 🚀 快速开始
 
-data = [64, 34, 25, 12, 22, 11, 90]
-sorted_data = bubble_sort(data.copy())
-print(sorted_data)  # 输出: [11, 12, 22, 25, 34, 64, 90]
-```
-
-### 使用优化版本
-```python
-from bubble_sort import bubble_sort_optimized
-
-data = [64, 34, 25, 12, 22, 11, 90]
-sorted_data = bubble_sort_optimized(data.copy())
-print(sorted_data)  # 输出: [11, 12, 22, 25, 34, 64, 90]
-```
-
-### 降序排列
-```python
-from bubble_sort import bubble_sort_descending
-
-data = [64, 34, 25, 12, 22, 11, 90]
-sorted_data = bubble_sort_descending(data.copy())
-print(sorted_data)  # 输出: [90, 64, 34, 25, 22, 12, 11]
-```
-
-## 运行测试
-
-运行完整测试：
+### 安装依赖
 ```bash
-python bubble_sort.py
+uv sync
 ```
 
-运行简洁版示例：
+### 配置环境
 ```bash
-python simple_bubble_sort.py
+# 创建 .env 文件
+cp .env.example .env
+
+# 配置需要的 LLM 提供商
+export LLM_PROVIDER=zhipu          # 或 openai, deepseek 等
+export LLM_MODEL_ID=glm-4.7
+export LLM_API_KEY=your_api_key
 ```
 
-## 算法特性
+### 运行代理
+```bash
+# 启动交互式会话
+PYTHONPATH=. python main.py
 
-- **时间复杂度**:
-  - 最坏情况: O(n²)
-  - 平均情况: O(n²)
-  - 最好情况（优化版）: O(n) - 当数组已经排序时
+# 使用指定模型
+PYTHONPATH=. python main.py --provider zhipu --model glm-4.7
 
-- **空间复杂度**: O(1) - 原地排序
+# 恢复之前的会话（交互式选择）
+PYTHONPATH=. python main.py       # 输入 /resume
+```
 
-- **稳定性**: 稳定排序算法（相同元素的相对位置不变）
+### 内置命令
+- `/init` - 分析当前项目，生成 CODE_LAW.md 项目规则文件
+- `/help` - 显示帮助信息
+- `/status` - 显示当前会话状态
+- `/skills` - 列出可用的 Skill
+- `/compact` - 手动触发上下文压缩
+- `/clear` - 清空当前会话
+- `/rollback` - 回退到历史消息点
+- `/resume` - 恢复之前的会话
+- `/quit` - 退出程序
 
-- **适用场景**:
-  - 小规模数据排序
-  - 教学演示
-  - 需要稳定排序且数据量不大的情况
+## 📊 架构设计
 
-## 优化点说明
+### 模块组织
+```
+core/               - 核心引擎（Agent、LLM、消息、异常）
+├─ agent.py        - Agent 基类
+├─ llm.py          - LLM 客户端（支持 10+ 提供商）
+├─ message.py      - 消息模型（兼容 OpenAI 格式）
+├─ context_engine/ - 上下文管理、压缩、历史记录
+└─ skills/         - Skill 加载系统
 
-1. **标志位优化**: 添加 `swapped` 标志，如果某一轮没有发生交换，说明数组已经排序完成，可以提前结束。
+tools/              - 工具系统
+├─ base.py         - 工具的抽象基类
+├─ registry.py     - 工具注册表
+└─ builtin/        - 10 个内置工具
 
-2. **记录最后交换位置**: 记录最后一次交换的位置，下一轮只需要比较到这个位置即可。
+agents/             - 代理实现
+└─ achen_code.py   - AchenCode 代理（ReAct 主循环）
 
-3. **鸡尾酒排序（双向冒泡）**: 可以进一步优化为从左到右和从右到左交替进行（本实现未包含）。
+ui/                 - 终端 UI
+├─ console.py      - Rich Console 单例
+├─ components.py   - 渲染组件
+├─ theme.py        - Gruvbox Dark 主题
+└─ formatter.py    - 工具结果格式化
 
-## 注意事项
+session/            - 会话管理
+├─ transcript.py   - 对话持久化（JSONL）
+└─ transcript_reader.py - 会话恢复
+```
 
-1. 冒泡排序是原地排序算法，会修改原始数组。如果需要保留原数组，请使用 `arr.copy()`。
+### ReAct 循环核心流程
+1. **构建消息**：系统提示 + 工具描述 + CODE_LAW 项目规则 + 对话历史
+2. **调用 LLM**：获取 LLM 响应和工具调用
+3. **检查压缩**：若上下文超限，触发自动压缩
+4. **执行工具**：逐个执行工具调用，收集结果
+5. **循环直到结束**：无工具调用时返回最终响应
 
-2. 对于大规模数据，建议使用更高效的排序算法（如快速排序、归并排序等）。
+## 📈 完整测试覆盖
 
-3. 本实现支持整数、浮点数等可比较的数据类型。
+```bash
+# 运行全部测试
+uv run pytest tests/ -v
+
+# 运行特定测试文件
+uv run pytest tests/test_achen_code.py -v
+
+# 覆盖率报告
+uv run pytest tests/ --cov=core --cov=tools --cov-report=term-missing
+```
+
+覆盖范围：Agent 核心、工具系统、LLM 交互、上下文管理、UI 组件、会话管理等。
+
+## 🛠 扩展指南
+
+### 添加新工具
+1. 在 `tools/builtin/your_tool.py` 中继承 `Tool` 类
+2. 实现 `run()` 和 `get_parameters()` 方法
+3. 在 `agents/achen_code.py` 中注册工具
+4. 添加单元测试
+
+### 添加新 Skill
+1. 创建 `skills/<skill-name>/SKILL.md`
+2. 编写 YAML 前置和 Skill 内容
+3. 自动被 SkillLoader 发现
+
+## 📝 主要设计模式
+
+- **ReAct 模式**：推理与行动的循环迭代
+- **工具调用系统**：基于 OpenAI Function Calling 标准
+- **Subclass 覆盖 UI**：Agent 核心与 UI 完全解耦
+- **两层上下文压缩**：微压缩 + 自动压缩
+- **分层上下文注入**：系统提示（L1）+ CODE_LAW 项目规则（L2）+ 对话历史（L3）
+- **异步 Subagent**：独立上下文的任务委托
+
+## 🎓 学习价值
+
+- 深入理解 **ReAct Agent 架构**
+- 学习 **LLM 工程**：多提供商集成、Function Calling
+- 掌握 **上下文管理**：大模型长链推理的记忆控制
+- 体验 **高级 CLI 设计**：Rich 框架、交互式会话管理
+- 研究 **可扩展系统**：工具、Skill、Subagent 的模块化设计
+
+## 📄 配置选项
+
+所有配置通过 `.env` 或环境变量：
+
+| 参数 | 默认值 | 说明 |
+|-----|--------|------|
+| `LLM_PROVIDER` | - | LLM 提供商（openai, zhipu, deepseek 等） |
+| `LLM_MODEL_ID` | - | 模型 ID |
+| `LLM_API_KEY` | - | API 密钥 |
+| `MAX_STEPS` | 50 | ReAct 循环最大步数 |
+| `CONTEXT_WINDOW` | 128000 | LLM 上下文窗口大小 |
+| `COMPRESSION_THRESHOLD` | 0.8 | 自动压缩触发比例 |
+| `SUMMARY_TIMEOUT` | 120 | 摘要生成超时（秒） |
+
+## 📄 许可证
+
+MIT
+
+## 👨‍💻 作者
+
+学习项目，重点关注代码可读性和教学价值。
