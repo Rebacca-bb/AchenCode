@@ -30,6 +30,7 @@ class ContextBuilder:
         tool_registry,
         project_root: str,
         system_prompt_override: Optional[str] = None,
+        skills_prompt: str = "",
     ):
         """
         初始化上下文构建器
@@ -38,10 +39,12 @@ class ContextBuilder:
             tool_registry: 工具注册表实例
             project_root: 项目根目录
             system_prompt_override: 可选的系统提示词覆盖（如果为None，从默认路径加载）
+            skills_prompt: 技能列表文本（用于替换 skill_prompt 中的占位符）
         """
         self.tool_registry = tool_registry
         self.project_root = Path(project_root)
         self.system_prompt_override = system_prompt_override
+        self.skills_prompt = skills_prompt
 
     def build_messages(self, history_messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """
@@ -121,7 +124,11 @@ class ContextBuilder:
                 data = runpy.run_path(str(path))
                 for name, value in data.items():
                     if name.endswith("_prompt") and isinstance(value, str):
-                        prompts.append(value.strip())
+                        prompt_value = value.strip()
+                        # 替换技能列表占位符
+                        if "{{available_skills}}" in prompt_value:
+                            prompt_value = prompt_value.replace("{{available_skills}}", self.skills_prompt)
+                        prompts.append(prompt_value)
             except (ImportError, SyntaxError) as e:
                 logger.warning(f"加载工具 prompt 失败: {path} - {e}")
                 continue

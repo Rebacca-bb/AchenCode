@@ -1,6 +1,7 @@
 """JSONL transcript 读取器"""
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import List
 from core.message import Message
@@ -17,9 +18,27 @@ def read_messages(file_path: Path) -> List[Message]:
         if not line:
             continue
         data = json.loads(line)
+
+        # 解析时间戳
+        ts = None
+        if "timestamp" in data:
+            try:
+                ts = datetime.fromisoformat(data["timestamp"])
+            except (ValueError, TypeError):
+                pass
+
+        # 从展平字段重建 metadata
+        metadata = {}
+        if "tool_call_id" in data:
+            metadata["tool_call_id"] = data["tool_call_id"]
+        if "tool_calls" in data:
+            metadata["tool_calls"] = data["tool_calls"]
+
         msg = Message(
             content=data.get("content", ""),
             role=data.get("role", "user"),
+            metadata=metadata if metadata else None,
+            timestamp=ts,
         )
         messages.append(msg)
     return messages

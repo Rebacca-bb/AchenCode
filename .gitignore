@@ -12,5 +12,9 @@ build/
 uv.lock
 pyproject.toml.bak
 hello.py
-memory/session/
+memory/
 .chat_history
+.claude/
+.superpowers/
+*.pdf
+test_file.txt

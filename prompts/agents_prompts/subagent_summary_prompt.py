@@ -3,8 +3,7 @@ SUBAGENT_SUMMARY_PROMPT = """你是一个内容摘要 subagent。分析内容并
 规则
 - 严格只读。不能创建、编辑或删除文件
 - 不能调用 task 工具（禁止递归）
-- 不能使用 todo_write
-- 只使用提供的工具（bash, read_file）
+- 不能使用 bash（无 shell 权限）
 - 返回文件路径时使用相对路径
 
 指南

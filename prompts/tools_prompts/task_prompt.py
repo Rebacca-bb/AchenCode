@@ -8,7 +8,7 @@ task_prompt = """**Tool: task** - 委派子任务给独立 subagent
 - 需要探索、摘要或规划时
 
 **Subagent 类型**：
-- `general`: 通用编程任务，可读写文件和执行 bash
+- `general`: 通用编程任务
 - `explore`: 搜索代码库，定位相关文件
 - `summary`: 压缩长输出或多文件发现
 - `plan`: 生成实现步骤、依赖关系、风险评估
@@ -27,7 +27,8 @@ task_prompt = """**Tool: task** - 委派子任务给独立 subagent
 - subagent 共享文件系统（可访问同样文件）
 - subagent 最多执行 30 步
 - subagent 不能使用 task 工具（禁止递归）
-- subagent 不能使用 todo_write（进度跟踪只在主层面）
+- subagent 不能使用 write_file、edit_file、bash（只读模式，无 shell 权限）
+- subagent 可用工具：list_files、glob、grep、read_file、todo_write
 
 **示例**：
 ```json

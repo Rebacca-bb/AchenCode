@@ -1,152 +1,116 @@
-# AchenCode
+# Python 冒泡排序算法实现
 
-模块化 AI 编程代理 CLI 工具，基于 OpenAI 兼容 API 构建。
+本仓库提供了完整的冒泡排序算法实现，包含基础版本和多个优化版本。
 
-## ✨ 特性
+## 文件说明
 
-- **模块化架构**：清晰的目录结构，各组件解耦
-- **OpenAI 兼容**：支持智谱、DeepSeek、OpenAI 等多种 LLM 提供商
-- **可扩展**：预留了上下文工程和多代理协作的扩展接口
-- **工具系统**：基于注册表的工具管理，易于添加新工具
+1. **bubble_sort.py** - 完整的冒泡排序实现，包含：
+   - 基础冒泡排序
+   - 优化版冒泡排序（添加标志位）
+   - 进一步优化的冒泡排序（记录最后交换位置）
+   - 降序排列版本
+   - 完整的测试用例
+   - 使用示例
 
-## 📁 项目结构
+2. **simple_bubble_sort.py** - 简洁版实现，适合快速使用
 
-```
-AchenCode/
-├── .env                          # 环境配置
-├── pyproject.toml               # 项目配置（uv）
-├── achencode/                   # 主包
-│   ├── __main__.py             # CLI 入口
-│   ├── core/                   # 核心模块
-│   │   ├── agent.py           # Agent 基类
-│   │   ├── llm.py             # LLM 客户端
-│   │   ├── config.py          # 配置管理
-│   │   ├── env.py             # 环境加载
-│   │   ├── exceptions.py      # 异常类
-│   │   ├── context_engine/    # 上下文工程（预留）
-│   │   └── team_engine/       # 多代理协作（预留）
-│   ├── agents/                 # Agent 实现
-│   │   └── react_agent.py     # ReAct 模式 Agent
-│   ├── tools/                  # 工具系统
-│   │   ├── base.py            # 工具基类
-│   │   ├── registry.py        # 工具注册表
-│   │   └── builtin/           # 内置工具
-│   │       ├── bash.py        # Shell 命令
-│   │       ├── read_file.py   # 读取文件
-│   │       └── write_file.py  # 写入文件
-│   ├── utils/                  # 工具函数
-│   └── prompts/                # 提示词模板
-└── tests/                      # 测试文件
-```
+## 算法实现
 
-## 🚀 快速开始
-
-### 1. 安装依赖
-
-使用 uv（推荐）：
-```bash
-uv sync
-```
-
-或使用 pip：
-```bash
-pip install -r requirements.txt
-```
-
-### 2. 配置环境变量
-
-编辑 `.env` 文件：
-```bash
-LLM_PROVIDER=zhipu
-LLM_API_KEY=your_api_key_here
-LLM_BASE_URL=https://open.bigmodel.cn/api/coding/paas/v4/
-LLM_MODEL_ID=glm-4.7
-```
-
-### 3. 运行
-
-```bash
-# 使用 uv
-uv run achencode "你的任务描述"
-
-# 或直接运行
-python -m achencode "你的任务描述"
-```
-
-## 📝 使用示例
-
-```bash
-# 简单问答
-uv run achencode "用中文回答：1+1等于几？"
-
-# 文件操作（当前版本需要手动实现工具调用逻辑）
-uv run achencode "帮我创建一个 README 文件"
-```
-
-## 🔧 当前功能
-
-### ✅ 已实现
-
-- [x] 模块化项目结构
-- [x] LLM 客户端（OpenAI 兼容）
-- [x] 配置管理（.env 支持）
-- [x] 工具注册系统
-- [x] 基础工具（bash, read_file, write_file）
-- [x] ReAct Agent 框架
-- [x] CLI 入口点
-
-### 🚧 进行中
-
-- [ ] 完整的工具调用逻辑（解析 LLM 的 tool_calls）
-- [ ] ReAct 循环的完整实现
-- [ ] 更多内置工具（edit_file, search_files 等）
-
-### 🔮 未来计划
-
-- [ ] Subagent 委托机制（s04 模式）
-- [ ] 上下文压缩和摘要
-- [ ] 多代理协作（Team Engine）
-- [ ] 记忆分层管理
-- [ ] MCP 服务器集成
-
-## 🛠️ 开发
-
-### 添加新工具
-
-1. 在 `achencode/tools/builtin/` 创建新工具文件
-2. 继承 `Tool` 基类
-3. 实现 `run()` 方法
-4. 在 `__main__.py` 中注册
-
-示例：
+### 基础冒泡排序
 ```python
-from achencode.tools.base import Tool, ToolResult, ToolParameter
-
-class MyTool(Tool):
-    name = "my_tool"
-    description = "我的工具"
-    parameters = [
-        ToolParameter(name="input", type="string", description="输入", required=True)
-    ]
-
-    def run(self, params):
-        input_value = params.get("input")
-        # 处理逻辑
-        return ToolResult(status="success", text="处理结果")
+def bubble_sort(arr):
+    n = len(arr)
+    for i in range(n):
+        for j in range(0, n - i - 1):
+            if arr[j] > arr[j + 1]:
+                arr[j], arr[j + 1] = arr[j + 1], arr[j]
+    return arr
 ```
 
-### 测试
+### 优化版冒泡排序
+```python
+def bubble_sort_optimized(arr):
+    n = len(arr)
+    for i in range(n):
+        swapped = False
+        for j in range(0, n - i - 1):
+            if arr[j] > arr[j + 1]:
+                arr[j], arr[j + 1] = arr[j + 1], arr[j]
+                swapped = True
+        if not swapped:
+            break
+    return arr
+```
 
+## 使用示例
+
+### 基础使用
+```python
+from bubble_sort import bubble_sort
+
+data = [64, 34, 25, 12, 22, 11, 90]
+sorted_data = bubble_sort(data.copy())
+print(sorted_data)  # 输出: [11, 12, 22, 25, 34, 64, 90]
+```
+
+### 使用优化版本
+```python
+from bubble_sort import bubble_sort_optimized
+
+data = [64, 34, 25, 12, 22, 11, 90]
+sorted_data = bubble_sort_optimized(data.copy())
+print(sorted_data)  # 输出: [11, 12, 22, 25, 34, 64, 90]
+```
+
+### 降序排列
+```python
+from bubble_sort import bubble_sort_descending
+
+data = [64, 34, 25, 12, 22, 11, 90]
+sorted_data = bubble_sort_descending(data.copy())
+print(sorted_data)  # 输出: [90, 64, 34, 25, 22, 12, 11]
+```
+
+## 运行测试
+
+运行完整测试：
 ```bash
-# 运行测试（待实现）
-uv run pytest
+python bubble_sort.py
 ```
 
-## 📄 许可证
+运行简洁版示例：
+```bash
+python simple_bubble_sort.py
+```
 
-MIT License
+## 算法特性
 
-## 🙏 致谢
+- **时间复杂度**:
+  - 最坏情况: O(n²)
+  - 平均情况: O(n²)
+  - 最好情况（优化版）: O(n) - 当数组已经排序时
 
-- [learn-claude-code](https://github.com/karpathy/learn-julia/tree/master/learn-claude-code) - Claude Code 学习项目
-- [MyCodeAgent](https://github.com/helloagent-cn/MyCodeAgent) - HelloAgentsLLM 参考
+- **空间复杂度**: O(1) - 原地排序
+
+- **稳定性**: 稳定排序算法（相同元素的相对位置不变）
+
+- **适用场景**:
+  - 小规模数据排序
+  - 教学演示
+  - 需要稳定排序且数据量不大的情况
+
+## 优化点说明
+
+1. **标志位优化**: 添加 `swapped` 标志，如果某一轮没有发生交换，说明数组已经排序完成，可以提前结束。
+
+2. **记录最后交换位置**: 记录最后一次交换的位置，下一轮只需要比较到这个位置即可。
+
+3. **鸡尾酒排序（双向冒泡）**: 可以进一步优化为从左到右和从右到左交替进行（本实现未包含）。
+
+## 注意事项
+
+1. 冒泡排序是原地排序算法，会修改原始数组。如果需要保留原数组，请使用 `arr.copy()`。
+
+2. 对于大规模数据，建议使用更高效的排序算法（如快速排序、归并排序等）。
+
+3. 本实现支持整数、浮点数等可比较的数据类型。

@@ -321,3 +321,73 @@ def test_rebuild_with_empty_list():
 
     manager.rebuild([])
     assert len(manager) == 0
+
+
+# ── rebuild tool_call 配对修复测试 ──
+
+def _make_msg(content, role, **metadata):
+    return Message(content=content, role=role, metadata=metadata or None)
+
+
+def test_rebuild_strips_orphaned_assistant_with_tool_calls():
+    """rebuild 截断尾部：最后一条是 assistant(tool_calls) 但无 tool 响应"""
+    msgs = [
+        _make_msg("用户消息", "user"),
+        _make_msg("执行中", "assistant", tool_calls=[{"id": "call_1"}]),
+        _make_msg("结果", "tool", tool_call_id="call_1"),
+        _make_msg("最终回答", "assistant"),
+        _make_msg("新问题", "user"),
+        _make_msg("执行新工具", "assistant", tool_calls=[{"id": "call_2"}]),
+    ]
+    manager = HistoryManager()
+    manager.rebuild(msgs)
+    # call_2 没有对应的 tool 响应，应被截断
+    assert len(manager) == 5
+    assert manager.get_messages()[-1].content == "新问题"
+
+
+def test_rebuild_strips_partial_tool_responses():
+    """rebuild 截断尾部：assistant 调用 2 个工具但只有 1 个响应"""
+    msgs = [
+        _make_msg("用户消息", "user"),
+        _make_msg("执行中", "assistant", tool_calls=[{"id": "call_A"}, {"id": "call_B"}]),
+        _make_msg("结果A", "tool", tool_call_id="call_A"),
+        # call_B 的响应被截断
+    ]
+    manager = HistoryManager()
+    manager.rebuild(msgs)
+    # call_A 和 call_B 都不完整（call_B 缺失），截断整个 assistant + tool
+    assert len(manager) == 1
+    assert manager.get_messages()[0].role == "user"
+
+
+def test_rebuild_preserves_complete_tool_pairs():
+    """rebuild 不影响完整的 tool_call 配对"""
+    msgs = [
+        _make_msg("用户消息", "user"),
+        _make_msg("执行中", "assistant", tool_calls=[{"id": "call_1"}]),
+        _make_msg("结果", "tool", tool_call_id="call_1"),
+        _make_msg("最终回答", "assistant"),
+    ]
+    manager = HistoryManager()
+    manager.rebuild(msgs)
+    assert len(manager) == 4
+
+
+def test_rebuild_multiple_turns_mid_cut():
+    """rebuild 多轮对话中截断中间轮次的 tool_call"""
+    msgs = [
+        _make_msg("问题1", "user"),
+        _make_msg("执行", "assistant", tool_calls=[{"id": "c1"}]),
+        _make_msg("结果1", "tool", tool_call_id="c1"),
+        _make_msg("回答1", "assistant"),
+        _make_msg("问题2", "user"),
+        _make_msg("执行", "assistant", tool_calls=[{"id": "c2"}, {"id": "c3"}]),
+        _make_msg("结果2", "tool", tool_call_id="c2"),
+    ]
+    manager = HistoryManager()
+    manager.rebuild(msgs)
+    # 第一轮完整，第二轮 call_c3 缺响应，截断不完整的 assistant+tool 序列
+    # "问题2" 是合法 user 消息，保留
+    assert len(manager) == 5
+    assert manager.get_messages()[-1].content == "问题2"

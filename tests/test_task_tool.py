@@ -4,9 +4,10 @@ import pytest
 import json
 from pathlib import Path
 from unittest.mock import MagicMock
+from openai.types.chat.chat_completion_message_tool_call import ChatCompletionMessageToolCall, Function
 from tools.builtin.task import (
     TaskTool, SubagentRunner,
-    TOOL_ACCESS, VALID_SUBAGENT_TYPES, MAX_SUBAGENT_STEPS,
+    SUBAGENT_TOOLS, VALID_SUBAGENT_TYPES, MAX_SUBAGENT_STEPS,
 )
 from tools.base import ToolResult
 from tools.registry import ToolRegistry
@@ -14,6 +15,10 @@ from tools.builtin.bash import BashTool
 from tools.builtin.read_file import ReadFileTool
 from tools.builtin.write_file import WriteFileTool
 from tools.builtin.edit_file import EditFileTool
+from tools.builtin.list_files import ListFilesTool
+from tools.builtin.glob import GlobTool
+from tools.builtin.grep import GrepTool
+from tools.builtin.todo_write import TodoWriteTool
 
 
 @pytest.fixture
@@ -23,6 +28,10 @@ def parent_registry(temp_project):
     registry.register_tool(ReadFileTool(project_root=temp_project.root))
     registry.register_tool(WriteFileTool(project_root=temp_project.root))
     registry.register_tool(EditFileTool(project_root=temp_project.root))
+    registry.register_tool(ListFilesTool(project_root=temp_project.root))
+    registry.register_tool(GlobTool(project_root=temp_project.root))
+    registry.register_tool(GrepTool(project_root=temp_project.root))
+    registry.register_tool(TodoWriteTool(project_root=temp_project.root))
     return registry
 
 
@@ -49,12 +58,20 @@ class TestConstants:
     def test_max_steps(self):
         assert MAX_SUBAGENT_STEPS == 30
 
-    def test_general_has_full_tools(self):
-        assert TOOL_ACCESS["general"] == {"bash", "read_file", "write_file", "edit_file"}
+    def test_subagent_tools_includes_new_tools(self):
+        assert "list_files" in SUBAGENT_TOOLS
+        assert "glob" in SUBAGENT_TOOLS
+        assert "grep" in SUBAGENT_TOOLS
 
-    def test_readonly_types_have_limited_tools(self):
-        for t in ("explore", "summary", "plan"):
-            assert TOOL_ACCESS[t] == {"bash", "read_file"}
+    def test_subagent_tools_excludes_write_edit(self):
+        assert "write_file" not in SUBAGENT_TOOLS
+        assert "edit_file" not in SUBAGENT_TOOLS
+        assert "task" not in SUBAGENT_TOOLS
+        assert "bash" not in SUBAGENT_TOOLS
+        assert "load_skill" not in SUBAGENT_TOOLS
+
+    def test_subagent_tools_includes_todo_write(self):
+        assert "todo_write" in SUBAGENT_TOOLS
 
 
 # ── TaskTool 初始化测试 ──
@@ -75,12 +92,20 @@ class TestTaskToolInit:
             assert p.required is True
 
     def test_filtered_registry_has_no_task_tool(self, task_tool):
-        registry = task_tool._create_filtered_registry("general")
+        registry = task_tool._create_filtered_registry()
         assert registry.get_tool("task") is None
 
-    def test_filtered_registry_has_no_todo_write(self, task_tool):
-        registry = task_tool._create_filtered_registry("general")
-        assert registry.get_tool("todo_write") is None
+    def test_filtered_registry_has_todo_write(self, task_tool):
+        registry = task_tool._create_filtered_registry()
+        assert registry.get_tool("todo_write") is not None
+
+    def test_filtered_registry_has_no_skill(self, task_tool):
+        registry = task_tool._create_filtered_registry()
+        assert registry.get_tool("load_skill") is None
+
+    def test_filtered_registry_has_no_bash(self, task_tool):
+        registry = task_tool._create_filtered_registry()
+        assert registry.get_tool("bash") is None
 
 
 # ── TaskTool 参数验证测试 ──
@@ -184,16 +209,13 @@ class TestTaskToolRun:
         mock_response = MagicMock()
         mock_response.choices = [MagicMock()]
         mock_response.choices[0].message.content = ""
-        # Simulate tool_calls as list of dicts with proper structure
-        mock_fn = MagicMock()
-        mock_fn.name = "bash"
-        mock_fn.arguments = "{}"
-        mock_tc = MagicMock()
-        mock_tc.function = mock_fn
-        mock_tc.id = "call_1"
-        mock_tc.name = "bash"
-        mock_tc.arguments = "{}"
-        mock_response.choices[0].message.tool_calls = [mock_tc]
+        # 使用真实 pydantic model 模拟 tool_calls
+        mock_response.choices[0].message.tool_calls = [
+            ChatCompletionMessageToolCall(
+                id="call_1", type="function",
+                function=Function(name="bash", arguments="{}"),
+            )
+        ]
         mock_llm.invoke_raw.return_value = mock_response
         result = task_tool.run({
             "description": "测试",
@@ -242,28 +264,26 @@ class TestSubagentRunner:
 # ── 工具过滤测试 ──
 
 class TestToolFiltering:
-    def test_general_gets_all_four_tools(self, task_tool):
-        registry = task_tool._create_filtered_registry("general")
-        assert registry.get_tool("bash") is not None
-        assert registry.get_tool("read_file") is not None
-        assert registry.get_tool("write_file") is not None
-        assert registry.get_tool("edit_file") is not None
+    def test_all_types_get_same_tools(self, task_tool):
+        """所有 subagent 类型使用相同的工具集"""
+        # _create_filtered_registry 不接受类型参数，统一白名单
+        registry = task_tool._create_filtered_registry()
+        tool_names = frozenset(name for name, _ in registry._tools.items())
+        assert tool_names == SUBAGENT_TOOLS
 
-    def test_explore_gets_only_bash_and_read(self, task_tool):
-        registry = task_tool._create_filtered_registry("explore")
-        assert registry.get_tool("bash") is not None
+    def test_subagent_has_read_and_todo_write(self, task_tool):
+        registry = task_tool._create_filtered_registry()
         assert registry.get_tool("read_file") is not None
+        assert registry.get_tool("todo_write") is not None
+
+    def test_subagent_has_list_files_glob_grep(self, task_tool):
+        registry = task_tool._create_filtered_registry()
+        assert registry.get_tool("list_files") is not None
+        assert registry.get_tool("glob") is not None
+        assert registry.get_tool("grep") is not None
+
+    def test_subagent_no_write_edit(self, task_tool):
+        registry = task_tool._create_filtered_registry()
         assert registry.get_tool("write_file") is None
         assert registry.get_tool("edit_file") is None
-
-    def test_summary_gets_only_bash_and_read(self, task_tool):
-        registry = task_tool._create_filtered_registry("summary")
-        assert registry.get_tool("bash") is not None
-        assert registry.get_tool("read_file") is not None
-        assert registry.get_tool("write_file") is None
-
-    def test_plan_gets_only_bash_and_read(self, task_tool):
-        registry = task_tool._create_filtered_registry("plan")
-        assert registry.get_tool("bash") is not None
-        assert registry.get_tool("read_file") is not None
-        assert registry.get_tool("edit_file") is None
+        assert registry.get_tool("load_skill") is None

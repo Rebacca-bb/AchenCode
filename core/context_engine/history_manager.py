@@ -179,13 +179,67 @@ class HistoryManager:
 
     def rebuild(self, messages: List[Message]) -> None:
         """
-        批量替换消息（不触发 on_append）
+        批量替换消息（不触发 on_append），并修复 tool_call 配对。
+
+        如果截断点落在 assistant(tool_calls) 和对应 tool 响应之间，
+        会自动移除不完整的尾部序列，确保 LLM API 不会报错。
 
         Args:
             messages: 新的消息列表
         """
-        self._messages.clear()
-        self._messages.extend(messages)
+        self._messages = list(messages)
+        self._ensure_tool_pairing()
+
+    def _ensure_tool_pairing(self) -> None:
+        """确保 tool_call / tool 响应配对完整，截断不完整的尾部序列。
+
+        LLM API 要求每个 assistant(tool_calls) 之后必须紧跟对应数量
+        的 tool 响应消息，否则返回 400 错误。此方法从前往后扫描，
+        遇到配对不完整时截断。
+        """
+        i = 0
+        while i < len(self._messages):
+            msg = self._messages[i]
+            if msg.role != "assistant":
+                i += 1
+                continue
+
+            tool_calls = (msg.metadata or {}).get("tool_calls")
+            if not tool_calls:
+                i += 1
+                continue
+
+            # 收集此 assistant 消息的 tool_call_ids
+            call_ids: set[str] = set()
+            for tc in tool_calls:
+                if isinstance(tc, dict):
+                    cid = tc.get("id")
+                elif hasattr(tc, "id"):
+                    cid = tc.id
+                else:
+                    continue
+                if cid:
+                    call_ids.add(cid)
+
+            if not call_ids:
+                i += 1
+                continue
+
+            # 向后查找连续的 tool 响应
+            j = i + 1
+            response_ids: set[str] = set()
+            while j < len(self._messages) and self._messages[j].role == "tool":
+                tcid = (self._messages[j].metadata or {}).get("tool_call_id", "")
+                if tcid:
+                    response_ids.add(tcid)
+                j += 1
+
+            if not call_ids.issubset(response_ids):
+                # 配对不完整，截断从此 assistant 开始的全部消息
+                self._messages = self._messages[:i]
+                break
+
+            i = j  # 跳过已验证的 tool 响应
 
     def set_on_append(self, callback: Optional[Callable[[Message], None]]) -> None:
         """

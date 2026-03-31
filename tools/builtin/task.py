@@ -26,26 +26,28 @@ logger = logging.getLogger(__name__)
 
 # ── 常量 ──
 
-TOOL_ACCESS = {
-    "general": {"bash", "read_file", "write_file", "edit_file"},
-    "explore": {"bash", "read_file"},
-    "summary": {"bash", "read_file"},
-    "plan":    {"bash", "read_file"},
+# subagent 统一工具集（白名单，不区分类型）
+# 不包含 bash（防止通过 shell 命令绕过文件写入限制）、write_file、edit_file
+SUBAGENT_TOOLS = {
+    "list_files", "glob", "grep",
+    "read_file", "todo_write",
 }
 
 VALID_SUBAGENT_TYPES = {"general", "explore", "summary", "plan"}
 
 MAX_SUBAGENT_STEPS = 30
 
-_PROMPT_MAP = {
-    "general": SUBAGENT_GENERAL_PROMPT,
-    "explore": SUBAGENT_EXPLORE_PROMPT,
-    "summary": SUBAGENT_SUMMARY_PROMPT,
-    "plan":    SUBAGENT_PLAN_PROMPT,
-}
 
+
+# --Subagent prompt mapping--
 
 def _get_subagent_prompt(subagent_type: str) -> str:
+    _PROMPT_MAP = {
+        "general": SUBAGENT_GENERAL_PROMPT,
+        "explore": SUBAGENT_EXPLORE_PROMPT,
+        "summary": SUBAGENT_SUMMARY_PROMPT,
+        "plan": SUBAGENT_PLAN_PROMPT,
+    }
     return _PROMPT_MAP.get(subagent_type, SUBAGENT_GENERAL_PROMPT)
 
 
@@ -61,13 +63,15 @@ class SubagentRunner:
         system_prompt: str,
         project_root: Path,
         max_steps: int = MAX_SUBAGENT_STEPS,
+        summary_timeout: int = 60,
     ):
         self.llm = llm
         self.tool_registry = tool_registry
         self.system_prompt = system_prompt
         self.project_root = project_root
         self.max_steps = max_steps
-        self.messages: List[Dict[str, str]] = []
+        self.summary_timeout = summary_timeout
+        self.messages: List[Dict[str, Any]] = []
 
     def run(self, task_prompt_text: str) -> str:
         self.messages = [
@@ -80,28 +84,23 @@ class SubagentRunner:
             raw_response = self.llm.invoke_raw(
                 self.messages, tools=tools_schema, tool_choice="auto"
             )
-            response_text = self._extract_content(raw_response) or ""
-            tool_calls = self._extract_tool_calls(raw_response)
+            message = raw_response.choices[0].message
+            response_text = message.content or ""
+            tool_calls = message.tool_calls or []
 
             if tool_calls:
+                # tool_calls 从 SDK 是 pydantic model，转 dict 后追加到 messages
                 self.messages.append({
                     "role": "assistant",
-                    "content": str(response_text),
-                    "tool_calls": tool_calls,
+                    "content": response_text,
+                    "tool_calls": [tc.model_dump() for tc in tool_calls],
                 })
                 for call in tool_calls:
-                    tool_name = call["name"]
-                    tool_call_id = call["id"]
-                    tool_input, parse_err = self._ensure_json_input(call.get("arguments"))
+                    tool_name = call.function.name
+                    tool_call_id = call.id
+                    tool_input = json.loads(call.function.arguments)
 
-                    if parse_err:
-                        observation = json.dumps({
-                            "status": "error",
-                            "error": {"code": "INVALID_PARAM", "message": f"参数解析错误: {parse_err}"},
-                            "data": {},
-                        }, ensure_ascii=False)
-                    else:
-                        observation = self._execute_tool(tool_name, tool_input)
+                    observation = self._execute_tool(tool_name, tool_input)
 
                     self.messages.append({
                         "role": "tool",
@@ -115,58 +114,46 @@ class SubagentRunner:
                 })
                 return response_text
 
-        return "subagent 达到最大步数"
+        # 达到最大步数：生成摘要返回
+        logger.warning(f"subagent 达到最大步数 ({self.max_steps})，生成摘要")
+        summary = self._summarize()
+        if summary:
+            return f"subagent 达到最大步数 ({self.max_steps})\n\n## 进度摘要\n\n{summary}"
+        return f"subagent 达到最大步数 ({self.max_steps})"
 
-    @staticmethod
-    def _extract_content(raw_response) -> Optional[str]:
-        if hasattr(raw_response, "choices"):
-            content = raw_response.choices[0].message.content
-        elif isinstance(raw_response, dict) and raw_response.get("choices"):
-            content = raw_response["choices"][0]["message"].get("content")
-        else:
+    def _summarize(self) -> Optional[str]:
+        """用 LLM 对 subagent 累积的 messages 生成摘要。"""
+        from core.context_engine.summary_compressor import (
+            SummaryCompressor,
+            _serialize_messages_for_summary,
+        )
+
+        if not self.messages:
             return None
-        if isinstance(content, list):
-            return "".join(part.get("text", "") for part in content if isinstance(part, dict))
-        return content
 
-    @staticmethod
-    def _extract_tool_calls(raw_response) -> list:
-        def _get_attr(obj, key):
-            if obj is None:
-                return None
-            if isinstance(obj, dict):
-                return obj.get(key)
-            return getattr(obj, key, None)
+        conversation_text = _serialize_messages_for_summary(self.messages)
+        prompt_messages = [
+            {
+                "role": "user",
+                "content": (
+                    "请对这个 subagent 的执行过程生成简短摘要，包括：\n"
+                    "1. 已完成的步骤\n"
+                    "2. 发现的关键信息\n"
+                    "3. 尚未完成的工作\n\n"
+                    f"---\n\n{conversation_text}"
+                ),
+            }
+        ]
 
-        choices = _get_attr(raw_response, "choices")
-        if not choices:
-            return []
-        message = _get_attr(choices[0], "message")
-        if not message:
-            return []
-        tool_calls = _get_attr(message, "tool_calls") or []
-        calls = []
-        for call in tool_calls:
-            fn = _get_attr(call, "function") or {}
-            name = _get_attr(fn, "name") or _get_attr(call, "name")
-            arguments = _get_attr(fn, "arguments") or _get_attr(call, "arguments") or {}
-            call_id = _get_attr(call, "id")
-            calls.append({"id": call_id, "name": name, "arguments": arguments})
-        return calls
-
-    @staticmethod
-    def _ensure_json_input(raw) -> tuple:
-        if raw is None:
-            return {}, None
-        if isinstance(raw, (dict, list)):
-            return raw, None
-        s = str(raw).strip()
-        if not s:
-            return {}, None
         try:
-            return json.loads(s), None
-        except Exception as exc:
-            return None, str(exc)
+            from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(self.llm.invoke, prompt_messages)
+                result = future.result(timeout=self.summary_timeout)
+                return result if result else None
+        except Exception as e:
+            logger.warning(f"subagent 摘要生成失败: {e}")
+            return None
 
     def _execute_tool(self, tool_name: str, tool_input: dict) -> str:
         tool = self.tool_registry.get_tool(tool_name)
@@ -201,7 +188,7 @@ class TaskTool(Tool):
 
     name = "task"
 
-    def __init__(self, project_root: Path, llm, parent_registry: ToolRegistry):
+    def __init__(self, project_root: Path, llm, parent_registry: ToolRegistry, config=None):
         super().__init__(
             name=self.name,
             description=task_prompt,
@@ -209,6 +196,7 @@ class TaskTool(Tool):
         )
         self._llm = llm
         self._parent_registry = parent_registry
+        self._config = config
 
     def get_parameters(self) -> List[ToolParameter]:
         return [
@@ -259,23 +247,24 @@ class TaskTool(Tool):
         system_prompt = f"{role_prompt}\n\n# Task\n{description}"
 
         # 2. 构建过滤后的工具注册表
-        filtered_registry = self._create_filtered_registry(subagent_type)
+        filtered_registry = self._create_filtered_registry()
 
         # 3. 创建并运行 SubagentRunner
+        summary_timeout = self._config.summary_timeout if self._config else 60
         runner = SubagentRunner(
             llm=self._llm,
             tool_registry=filtered_registry,
             system_prompt=system_prompt,
             project_root=self._project_root,
             max_steps=MAX_SUBAGENT_STEPS,
+            summary_timeout=summary_timeout,
         )
         return runner.run(prompt)
 
-    def _create_filtered_registry(self, subagent_type: str) -> ToolRegistry:
-        """根据 subagent_type 创建过滤后的工具注册表（allow list）。"""
-        allowed = TOOL_ACCESS.get(subagent_type, TOOL_ACCESS["general"])
+    def _create_filtered_registry(self) -> ToolRegistry:
+        """创建过滤后的工具注册表（统一白名单）。"""
         filtered = ToolRegistry()
-        for tool_name in allowed:
+        for tool_name in SUBAGENT_TOOLS:
             tool = self._parent_registry.get_tool(tool_name)
             if tool is not None:
                 filtered.register_tool(tool)

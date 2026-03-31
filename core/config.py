@@ -29,7 +29,7 @@ class Config(BaseModel):
     max_steps: int = 50
 
     # 上下文工程配置（预留）
-    context_window: int = 128000
+    context_window: int = 202000
     compression_threshold: float = 0.8
     min_retain_rounds: int = 10
     summary_timeout: int = 120

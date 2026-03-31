@@ -71,6 +71,10 @@ class AchenCode(Agent):
 
         logger.info(f"AchenCode 初始化完成，项目根目录: {self.project_root}")
 
+    def _console(self, event: dict) -> None:
+        """可被子类重写的输出 hook。默认空实现。"""
+        pass
+
     def manual_compact(self) -> bool:
         """手动触发上下文压缩（/compact 命令用）"""
         history_dicts = self.history_manager.to_messages()
@@ -92,6 +96,7 @@ class AchenCode(Agent):
             project_root=project_root,
             llm=llm,
             parent_registry=registry,
+            config=self.config,
         ))
         registry.register_tool(SkillTool(
             project_root=project_root,
@@ -143,6 +148,7 @@ class AchenCode(Agent):
 
         for step in range(1, self.max_steps + 1):
             logger.info(f"--- Step {step}/{self.max_steps} ---")
+            self._console({"type": "step", "step": step, "max_steps": self.max_steps})
 
             # Nag 提醒：超过 3 步未更新 todo 且有待办时注入提醒
             if self._steps_since_todo_update >= 3 and self.todo_write.has_pending():
@@ -195,6 +201,17 @@ class AchenCode(Agent):
 
                     observation = self._execute_tool(tool_name, tool_input)
 
+                    # UI 输出 hook
+                    try:
+                        obs_data = json.loads(observation)
+                        if obs_data.get("status") == "error":
+                            err_msg = obs_data.get("error", {}).get("message", "unknown")
+                            self._console({"type": "error", "name": tool_name, "message": err_msg})
+                        else:
+                            self._console({"type": "tool", "name": tool_name, "input": tool_input, "result": observation})
+                    except (json.JSONDecodeError, TypeError):
+                        self._console({"type": "tool", "name": tool_name, "input": tool_input, "result": observation})
+
                     self.history_manager.append_tool(
                         tool_call_id=tool_call_id,
                         content=observation,
@@ -212,8 +229,10 @@ class AchenCode(Agent):
                     content=response_text,
                     metadata={"step": step}
                 )
+                self._console({"type": "response", "text": response_text})
                 return response_text
 
+        self._console({"type": "response", "text": "达到最大步数"})
         return "达到最大步数"
 
 

@@ -50,12 +50,21 @@ class ErrorCode(str, Enum):
 # =============================================================================
 
 class ToolParameter(BaseModel):
-    """工具参数定义"""
+    """工具参数定义
+
+    支持简单类型（string/integer/boolean）和嵌套类型：
+    - array 类型：通过 items 指定数组元素 schema
+    - object 类型：通过 properties 指定子属性 schema
+    - enum 约束：通过 enum 限制取值范围
+    """
     name: str
     type: str
     description: str = ""
     required: bool = True
     default: Any = None
+    enum: Optional[List[str]] = None
+    items: Optional[Dict[str, Any]] = None
+    properties: Optional[Dict[str, Any]] = None
 
 
 class ToolResult(BaseModel):
@@ -160,12 +169,16 @@ class Tool(ABC):
         required = []
 
         for param in self.get_parameters():
-            properties[param.name] = {
-                "type": param.type,
-                "description": param.description
-            }
+            schema: Dict[str, Any] = {"type": param.type, "description": param.description}
+            if param.enum:
+                schema["enum"] = param.enum
+            if param.items:
+                schema["items"] = param.items
+            if param.properties:
+                schema["properties"] = param.properties
             if param.default is not None:
-                properties[param.name]["default"] = param.default
+                schema["default"] = param.default
+            properties[param.name] = schema
             if param.required:
                 required.append(param.name)
 

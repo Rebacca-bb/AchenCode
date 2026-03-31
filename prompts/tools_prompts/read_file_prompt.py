@@ -10,8 +10,8 @@ read_file_prompt = """
 - ✅ 读取单个文件内容
 - ✅ 查看源代码实现
 - ✅ 检查配置文件
-- ❌ 列出目录：使用 Bash 的 `ls` 命令
-- ❌ 搜索内容：使用 Grep 工具
+- ❌ 列出目录：使用 list_files 工具
+- ❌ 搜索内容：使用 grep 工具
 
 **参数**：
 - `path` (string, required): 文件路径（相对或绝对）
