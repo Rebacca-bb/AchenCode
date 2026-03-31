@@ -177,3 +177,13 @@ MIT
 ## 👨‍💻 作者
 
 学习项目，重点关注代码可读性和教学价值。
+
+## 📸 截图
+
+### 启动界面
+
+![启动界面](docs/assets/launch.png)
+
+### Todo 示例
+
+![Todo 示例](docs/assets/todo_example.png)
