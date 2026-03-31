@@ -23,6 +23,7 @@ from agents.achen_code import AchenCode
 from session.transcript import TranscriptWriter
 from session.transcript_reader import read_messages, format_message_list
 from cli.session_utils import generate_session_id, switch_to_new_session, switch_session, cleanup_old_sessions
+from prompts.agents_prompts.init_prompt import CODE_LAW_GENERATION_PROMPT
 from datetime import datetime
 from prompt_toolkit import PromptSession
 from prompt_toolkit.history import FileHistory
@@ -168,6 +169,7 @@ def main():
                     elif cmd_name == "/help":
                         render_help_table([
                             ("/help", "显示所有可用命令"),
+                            ("/init", "生成项目规则文件 CODE_LAW.md"),
                             ("/status", "显示当前状态"),
                             ("/skills", "列出所有可用技能"),
                             ("/compact", "手动触发上下文压缩"),
@@ -212,6 +214,33 @@ def main():
                         _handle_rollback(agent, state, sessions_dir)
                     elif cmd_name == "/resume":
                         _handle_resume(agent, state, sessions_dir)
+                    elif cmd_name == "/init":
+                        code_law_path = Path(PROJECT_ROOT) / "CODE_LAW.md"
+                        if code_law_path.exists():
+                            console.print("[warning]CODE_LAW.md 已存在。[/warning]")
+                            render_help_table([
+                                ("/help", "显示所有可用命令"),
+                                ("/init", "生成项目规则文件 CODE_LAW.md"),
+                                ("/status", "显示当前状态"),
+                                ("/skills", "列出所有可用技能"),
+                                ("/compact", "手动触发上下文压缩"),
+                                ("/clear", "清空当前会话"),
+                                ("/rollback", "回退到历史消息点"),
+                                ("/resume", "恢复到历史 session"),
+                                ("/quit, /q", "退出"),
+                            ])
+                        else:
+                            console.print("正在分析项目并生成 CODE_LAW.md...", style="info")
+                            enhanced_input = (
+                                CODE_LAW_GENERATION_PROMPT
+                                + "\n\n请使用 list_files、glob、grep、read_file 等工具探索项目，"
+                                f"然后使用 write_file 工具将 CODE_LAW.md 写到 {PROJECT_ROOT}。"
+                            )
+                            agent.run(enhanced_input)
+                            if code_law_path.exists():
+                                render_success("CODE_LAW.md 生成成功。")
+                            else:
+                                render_failure("CODE_LAW.md 生成失败。")
                     else:
                         render_failure(f"未知命令: {user_input}")
                     continue
